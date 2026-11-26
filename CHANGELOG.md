@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.1 (not released yet)
+## 1.3.1 (2026-11-26)
 
 - New: organise compression presets in Settings > Compression, which now shows the custom
   settings and the presets side by side. Drag presets to change the order the Clips, Replay merge
