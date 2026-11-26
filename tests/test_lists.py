@@ -274,8 +274,8 @@ def test_failed_damaged_job_offers_rescue(monkeypatch):
     q.add_jobs([ClipJob(str(WORK / f"{n}.mp4"), segments=[(0, 5)], output_name=n,
                         options=JobOptions(output_dir=str(WORK))) for n in ("Short", "Other")], start=False)
     short, other = q.items
-    for it, msg in ((short, "Output failed verification: output is 1391.1s long but 3318.6s was expected. "
-                             "The source is probably damaged after 23:11"), (other, "Saving failed: disk full")):
+    for it, msg in ((short, "Output failed verification: output is 600.0s long but 1200.0s was expected. "
+                             "The source is probably damaged after 10:00"), (other, "Saving failed: disk full")):
         it.status, it.result = "failed", JobResult(status="failed", messages=[msg])
         q._row(it)
     assert queue_tab.can_rescue(short) and not queue_tab.can_rescue(other)
