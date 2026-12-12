@@ -269,12 +269,12 @@ def apply_theme(app: QApplication, theme: str = "dark"):
 
 
 class _SpinPadding(QObject):
-    """Spin boxes ignore the stylesheet's padding (their text sat against the left edge), so give
-    each one's text the same inset as the combo boxes as it's first shown."""
+    """Line up spin box text with the combo boxes' text. The stylesheet's padding already insets
+    it; the spin box's own line edit adds 2 px more, taken back here as it's first shown."""
 
     def eventFilter(self, obj, event):
         if event.type() == QEvent.Polish and isinstance(obj, QAbstractSpinBox):
-            obj.lineEdit().setTextMargins(8, 0, 0, 0)
+            obj.lineEdit().setTextMargins(-2, 0, 0, 0)
         return False
 
 

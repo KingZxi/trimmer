@@ -67,11 +67,13 @@ def quick_fingerprint(path: Path) -> str:
 
 
 class CustomEncodeDialog(QDialog):
-    def __init__(self, settings: EncodeSettings, encoders, parent=None):
+    def __init__(self, settings: EncodeSettings, encoders, parent=None, main=None):
+        """main: the main window, for the Vibrance row (shown when that feature is on) and its preview."""
         super().__init__(parent)
         self.setWindowTitle("Compression settings")
         lay = QVBoxLayout(self)
-        self.form = EncodeForm(encoders)
+        self.form = EncodeForm(encoders, vibrance=bool(main and main.settings.vibrance),
+                               frame_source=main.frame_source if main else None)
         self.form.set_settings(settings)
         lay.addWidget(self.form)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -400,7 +402,7 @@ class ClipsTab(OwnOptions, QWidget):
         return s.encode_settings()
 
     def edit_custom(self):
-        dlg = CustomEncodeDialog(self.encode_settings(), self.main.encoders, self)
+        dlg = CustomEncodeDialog(self.encode_settings(), self.main.encoders, self, self.main)
         if dlg.exec():
             self.main.settings.encode = dlg.form.settings().to_dict()
             self.main.settings.save()
@@ -1027,7 +1029,7 @@ class ClipsTab(OwnOptions, QWidget):
                 audio_tracks=None if len(tracks) == n else tracks,
                 mix_tracks=tracks if (st["mix"] and len(tracks) >= 2) else None,
                 keep_mixed_originals=st["mix_keep"],
-                compress=st["save_video"] and st["compress"], encode=self.encode_settings(st["preset"]).to_dict(),
+                compress=st["save_video"] and st["compress"], encode=self.main.settings.for_job(self.encode_settings(st["preset"]).to_dict()),
                 rip_audio_tracks=[t for t in st["rip_tracks"] if t < n], rip_video=st["rip_video"],
                 output_name=e.out_name,
                 options=self._options(st))

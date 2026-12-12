@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.0 (not released yet)
+
+- New: Settings > Features, to turn on only the parts of Trimmer you use. The Replay merge tab
+  switch has moved there, and on a new install the tab starts off (existing settings keep it as
+  it was).
+- New: vibrance boost (off until turned on in Settings > Features). Makes colours more vivid, like
+  NVIDIA Digital Vibrance or Vibrance GUI, whose boost doesn't show in recordings. It's a slider
+  in the compression settings, so presets can carry it, with a before/after preview of the clip
+  open in Clips. Used only when compressing (that clip is fully re-encoded); compressed names get
+  "vibrance +40%". The conversion keeps the recording's own colour matrix and tags, so colours
+  don't shift. "Keep the original if compressing would make it bigger" doesn't apply to it,
+  since the original doesn't have the boost.
+
 ## 1.3.1 (2026-11-26)
 
 - New: organise compression presets in Settings > Compression, which now shows the custom

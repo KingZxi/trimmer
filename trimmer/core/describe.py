@@ -34,8 +34,10 @@ def quality_text(e: EncodeSettings, short: bool = False) -> str:
     return f"{word}{e.quality}" if short else f"{word} {e.quality}"
 
 
-def preset_summary(encode: dict) -> str:
-    """A preset in one line, for its tooltip: "H.265, Auto 3 (target 93), preset medium"."""
+def preset_summary(encode: dict, vibrance_on: bool = True) -> str:
+    """A preset in one line, for its tooltip: "H.265, Auto 3 (target 93), preset medium".
+    vibrance_on: Settings > Features > Vibrance boost; while it's off a stored amount reads as
+    "vibrance off (Settings > Features)"."""
     e = EncodeSettings.from_dict(encode)
     if e.mode == "lossless":
         bits = [codec_name(e), "lossless"]
@@ -49,7 +51,9 @@ def preset_summary(encode: dict) -> str:
         bits.append(f"max {e.max_height}p")
     if e.max_fps:
         bits.append(f"max {e.max_fps:g} fps")
-    if e.revert_if_larger:
+    if e.vibrance:
+        bits.append(f"vibrance +{e.vibrance}%" if vibrance_on else "vibrance off (Settings > Features)")
+    if e.revert_if_larger if not vibrance_on else e.keeps_original_if_larger:
         bits.append("keep original if larger")
     return ", ".join(bits)
 
@@ -88,7 +92,7 @@ def describe(job) -> str:
         auto = e.is_autoset
         e = e.applied()
         hw = "" if e.encoder == "software" else " " + e.encoder.upper()
-        cap = f" {e.max_height}p" if e.max_height else ""
+        cap = (f" {e.max_height}p" if e.max_height else "") + (f" vibrance +{e.vibrance}%" if e.vibrance else "")
         if e.is_autoset:            # not chosen yet
             bits.append(f"Auto settings (give up {e.give_up}){' 10-bit' if e.ten_bit else ''}{hw}{cap}")
         else:
@@ -138,7 +142,9 @@ def compression_line(job) -> str:
         bits.append(f"max {a.max_fps:g} fps")
     if a.keyframe_interval:
         bits.append(f"keyframe every {a.keyframe_interval:g} s")
-    if a.revert_if_larger:
+    if a.vibrance:
+        bits.append(f"vibrance +{a.vibrance}% (full re-encode)")
+    if a.keeps_original_if_larger:
         bits.append("keep original if larger")
     return "Compression: " + ", ".join(bits)
 

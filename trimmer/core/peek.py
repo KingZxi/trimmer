@@ -88,3 +88,23 @@ def thumbnails(path, duration, count, height=48) -> List[Tuple[float, bytes]]:
     out = [(t, b) for t, b in zip(times, frames) if b]
     _cache[key] = out
     return out
+
+
+def still_rgb(path, info, t: float, height: int = 360) -> Optional[bytes]:
+    """One frame near `t` as a PNG, converted to RGB the way an encode with vibrance does
+    (the video's own colour matrix), so a before/after comparison shows only the boost."""
+    from .encode import to_rgb_filters
+    h = min(height, info.height or height)
+    chain = [f"scale=-2:{h}"] + to_rgb_filters(info)
+    cmd = [ff.ffmpeg_bin(), "-v", "error", "-nostdin", "-ss", f"{max(0.0, t):.3f}", "-i", str(path),
+           "-frames:v", "1", "-an", "-sn", "-vf", ",".join(chain), "-f", "image2pipe", "-c:v", "png", "-"]
+    return ff.run_bytes(cmd).stdout or None
+
+
+def with_vibrance(png_path, percent: int) -> Optional[bytes]:
+    """A still from still_rgb (saved as a file) with the vibrance boost applied, as a PNG."""
+    from .encode import vibrance_amount
+    cmd = [ff.ffmpeg_bin(), "-v", "error", "-nostdin", "-i", str(png_path), "-frames:v", "1",
+           "-vf", f"format=gbrp,vibrance=intensity={vibrance_amount(percent):g}",
+           "-f", "image2pipe", "-c:v", "png", "-"]
+    return ff.run_bytes(cmd).stdout or None

@@ -105,7 +105,8 @@ class SettingsDialog(QDialog):
         tabs.tabBar().setDrawBase(False)     # no stray line above the tabs, as in the main window
         lay.addWidget(tabs)
         pages = [(self._files(), "Files"), (self._compression(), "Compression"), (self._merge(), "Replay merge"),
-                 (self._queue(), "Queue"), (self._app(), "App"), (self._updates(), "Updates"),
+                 (self._queue(), "Queue"), (self._app(), "App"), (self._features(), "Features"),
+                 (self._updates(), "Updates"),
                  (self._about(), "About")]
         if not _defaults:
             self._add_resets([page for page, _ in pages])
@@ -342,6 +343,60 @@ class SettingsDialog(QDialog):
         f.addRow("Logs", hbox(self.auto_logs, self.keep_logs, self.b_clear_logs, stretch_end=False))
         return w
 
+    def _features(self):
+        """Parts of Trimmer not everyone needs: off hides them, and their settings are kept."""
+        s = self.s
+        w, f = _form_page()
+        f.setVerticalSpacing(6)
+        intro = label("Turn on only the parts of Trimmer you use. Turning one off hides it and keeps "
+                      "its settings.", "muted", wrap=True)
+        intro.setContentsMargins(0, 0, 0, 6)
+        f.addRow(intro)
+
+        self.feature_notes = {}
+
+        def feature(box, text):
+            """The box with a small "Details" toggle beside it; the description opens below it."""
+            more = set_kind(QPushButton("Details \u25b8"), "ghost")
+            more.setCheckable(True)
+            more.setCursor(Qt.PointingHandCursor)
+            more.setToolTip("What this does")
+            more.setStyleSheet("QPushButton { padding: 1px 4px; min-height: 0; }")
+            note = label(text, "muted", wrap=True)
+            note.setContentsMargins(26, 0, 0, 2)     # lined up under the box's text
+            note.hide()
+
+            def toggle(on):
+                note.setVisible(on)
+                more.setText("Details \u25be" if on else "Details \u25b8")
+            more.toggled.connect(toggle)
+            cell = QWidget()
+            cell.setProperty("reset_top", True)
+            col = QVBoxLayout(cell)
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(0)
+            top = hbox(box, more)
+            top.layout().setSpacing(2)
+            col.addWidget(top)
+            col.addWidget(note)
+            f.addRow(cell)                            # whole width: no empty label column
+            self.feature_notes[box] = (more, note)
+
+        self.show_merge = QCheckBox("Replay merge")
+        self.show_merge.setChecked(s.show_replay_merge)
+        feature(self.show_merge, "Joins OBS replay buffer clips from the same session into one video, without "
+                                 "repeats. Turning it off also stops watching the replay folder.")
+        self.vibrance_on = QCheckBox("Vibrance boost")
+        self.vibrance_on.setChecked(s.vibrance)
+        feature(self.vibrance_on, "Adds a Vibrance slider to the compression settings, to make colours more vivid "
+                                  "(like NVIDIA Digital Vibrance or Vibrance GUI, which don't show in recordings). "
+                                  "It's used only when a clip is compressed, and that clip is then fully re-encoded. "
+                                  "Turned off, no vibrance is applied, even by presets that have it.")
+        self.vibrance_on.toggled.connect(self.enc.set_vibrance_shown)
+        self.vibrance_on.toggled.connect(        # preset tooltips say whether vibrance is used
+            lambda _: [self._style_preset(self.plist.item(i)) for i in range(self.plist.count())])
+        return w
+
     # ------------------------------------------------- restore defaults
     def _controls(self):
         return {k: v for k, v in vars(self).items() if isinstance(v, CONTROLS)
@@ -378,7 +433,10 @@ class SettingsDialog(QDialog):
                 policy.setRetainSizeWhenHidden(True)      # rows don't shift as it comes and goes
                 b.setSizePolicy(policy)
                 form.removeWidget(field)
-                form.setWidget(row, QFormLayout.FieldRole, hbox(field, b, stretch_end=False))
+                cell = hbox(field, b, stretch_end=False)
+                if field.property("reset_top"):          # a row that opens up: keep ↺ by its box
+                    cell.layout().setAlignment(b, Qt.AlignTop)
+                form.setWidget(row, QFormLayout.FieldRole, cell)
                 field.setSizePolicy(QSizePolicy.Expanding, field.sizePolicy().verticalPolicy())
 
                 def refresh(_=None, b=b, keys=keys):
@@ -443,7 +501,8 @@ class SettingsDialog(QDialog):
         self.b_enc_default.hide()
         left.addWidget(hbox(label("Custom settings", "h2"), "stretch", self.b_enc_default, stretch_end=False))
         left.addWidget(label("Used when \u201cCustom (Settings)\u201d is picked.", "muted"))
-        self.enc = EncodeForm(self.encoders)
+        self.enc = EncodeForm(self.encoders, vibrance=self.s.vibrance,
+                              frame_source=getattr(self.parent(), "frame_source", None))
         self.enc.set_settings(self.s.encode_settings())
         left.addWidget(self.enc)
         left.addStretch(1)
@@ -549,7 +608,8 @@ class SettingsDialog(QDialog):
         name = it.text()
         self.plist.blockSignals(True)
         it.setForeground(colour("faint" if name in self.hidden else "text"))
-        it.setToolTip(preset_summary(self.presets[name])
+        on = self.vibrance_on.isChecked() if hasattr(self, "vibrance_on") else self.s.vibrance
+        it.setToolTip(preset_summary(self.presets[name], on)
                       + ("\nHidden from the compression lists (tick it to show it)" if name in self.hidden else ""))
         self.plist.blockSignals(False)
 
@@ -671,11 +731,6 @@ class SettingsDialog(QDialog):
     def _merge(self):
         s = self.s
         w, f = _form_page()
-        self.show_merge = QCheckBox("Show the Replay merge tab")
-        self.show_merge.setChecked(s.show_replay_merge)
-        self.show_merge.setToolTip("Untick if you only trim clips. Hiding it also stops watching the replay folder; "
-                                   "nothing else changes, and ticking it brings everything back.")
-        f.addRow("", self.show_merge)
         self.packets = QCheckBox("Match clips frame by frame (exact, lossless) when they share footage")
         self.packets.setChecked(bool(s.ui.get("packet_matching", True)))
         f.addRow("", self.packets)
@@ -789,6 +844,7 @@ class SettingsDialog(QDialog):
         s.seamless = self.seamless.isChecked()
         s.timestamp_is_end = bool(self.ts_end.currentData())
         s.show_replay_merge = self.show_merge.isChecked()
+        s.vibrance = self.vibrance_on.isChecked()
         s.ui["packet_matching"] = self.packets.isChecked()
         s.game_pause = self.game_pause.isChecked()
         ignore = self.game_ignore.text().strip()

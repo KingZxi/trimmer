@@ -157,7 +157,7 @@ def _write_video(job: ClipJob, ctx: JobContext, info, spans: List[Span], out_dir
         return copy(NOT_COMPRESSED)
 
     original_equiv = int(info.size * (kept / info.duration)) if info.duration else info.size
-    rule = _SizeRule(original_equiv if job.compress and enc.revert_if_larger else None)
+    rule = _SizeRule(original_equiv if job.compress and enc.keeps_original_if_larger else None)
     return _keep_smaller(ctx, rule, compressed, plain, predict=(enc, q, src, info, kept))
 
 

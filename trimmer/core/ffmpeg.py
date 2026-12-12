@@ -387,6 +387,10 @@ class MediaInfo:
     height: int = 0
     fps: float = 0.0
     pix_fmt: str = ""
+    color_space: str = ""                  # colour tags of the video ("" = not tagged), e.g. bt709
+    color_range: str = ""                  # tv | pc
+    color_primaries: str = ""
+    color_transfer: str = ""
     audio: List[AudioTrack] = field(default_factory=list)
     trimmer_tag: str = ""                  # Trimmer's own "Trimmer: ..." comment tag, "" when absent
 
@@ -417,7 +421,7 @@ def probe(path, use_cache: bool = True) -> MediaInfo:
            "-show_entries",
            "format=duration,size,bit_rate,format_name,start_time:format_tags=comment:"
            "stream=index,codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,"
-           "pix_fmt,channels,sample_rate,bit_rate:stream_tags=title,language,handler_name,comment:"
+           "pix_fmt,color_space,color_range,color_primaries,color_transfer,channels,sample_rate,bit_rate:stream_tags=title,language,handler_name,comment:"
            "stream_disposition=attached_pic",
            "-of", "json", str(path)]
     try:
@@ -460,6 +464,9 @@ def probe(path, use_cache: bool = True) -> MediaInfo:
             info.height = int(s.get("height") or 0)
             info.fps = _parse_rate(s.get("avg_frame_rate")) or _parse_rate(s.get("r_frame_rate"))
             info.pix_fmt = s.get("pix_fmt", "")
+            for k in ("color_space", "color_range", "color_primaries", "color_transfer"):
+                v = s.get(k, "")
+                setattr(info, k, "" if v in ("unknown", "reserved", "unspecified") else v)
         elif kind == "audio":
             info.audio.append(AudioTrack(
                 index=len(info.audio),

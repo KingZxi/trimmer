@@ -36,7 +36,7 @@ def estimate_size(src: Path, info: MediaInfo, kept: float, enc: Optional[EncodeS
         probe = replace(enc, quality="auto2") if quick and enc.quality == "auto3" else enc
         q, _ = resolve_quality(src, info, probe, cancel)
         est = predict_size(src, info, enc, q, kept, cancel)
-    if enc.revert_if_larger:
+    if enc.keeps_original_if_larger:
         est = plain if est is None else min(est, plain)
     return est
 

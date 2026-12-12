@@ -46,6 +46,8 @@ def window(out):
     """The main window as Trimmer opens it, saving into `out`, once its startup checks are done."""
     s = AppSettings.load()
     s.output_dir = str(out)
+    if not AppSettings.path().exists():
+        s.show_replay_merge = True        # off on a new install; most GUI tests use the tab
     w = MainWindow(s)
     w.show()
     w.startup_checks()

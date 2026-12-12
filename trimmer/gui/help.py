@@ -37,8 +37,8 @@ grouped into sessions.</li>
 <b>Keep separate, remove repeated footage</b> for separate clips.</li>
 <li>Press <b>Add ticked sessions to queue</b>.</li>
 </ol>
-<p><b>Watch folder</b> adds new replays as OBS saves them. Don't use the Replay Buffer? Hide the tab in
-Settings &gt; Replay merge.</p>
+<p><b>Watch folder</b> adds new replays as OBS saves them. The tab is off until you turn it on in
+Settings &gt; Features &gt; Replay merge.</p>
 
 <h3>4. Audio tracks</h3>
 <p>OBS can record your mic and game sound as separate tracks. Untick a track to leave it out, tick

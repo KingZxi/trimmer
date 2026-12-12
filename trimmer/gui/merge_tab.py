@@ -1159,7 +1159,8 @@ class MergeTab(OwnOptions, QWidget):
     def edit_custom(self):
         """Same as the Clips tab: start from the preset shown, save the
         result as the Custom settings and switch to them."""
-        dlg = CustomEncodeDialog(self._enc({"preset": self.preset.currentText()}), self.main.encoders, self)
+        dlg = CustomEncodeDialog(self._enc({"preset": self.preset.currentText()}), self.main.encoders, self,
+                                 self.main)
         if dlg.exec():
             self.main.settings.encode = dlg.form.settings().to_dict()
             self.main.settings.save()
@@ -1201,7 +1202,7 @@ class MergeTab(OwnOptions, QWidget):
             tracks = [t for t in range(n_tracks) if t not in st["drop_tracks"]]
             jobs.append(MergeJob(
                 clip_paths=[str(c.path) for c in s.clips], make_video=st["save_video"],
-                compress=st["save_video"] and st["compress"], encode=self._enc(st).to_dict(),
+                compress=st["save_video"] and st["compress"], encode=self.main.settings.for_job(self._enc(st).to_dict()),
                 audio_tracks=None if len(tracks) == n_tracks else tracks,
                 mix_tracks=tracks if st["mix"] and len(tracks) >= 2 else None,
                 keep_mixed_originals=st["mix_keep"],

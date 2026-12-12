@@ -322,6 +322,14 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Global pause key", problem)
             self._show_output()
 
+    def frame_source(self):
+        """(video, seconds) for the vibrance preview: the clip open in Clips at its playhead,
+        or None when no clip is open."""
+        e = self.clips.current
+        if e is None:
+            return None
+        return e.path, self.clips.player.position() / 1000.0
+
     def _show_merge_tab(self, shown: bool):
         i = self.tabs.indexOf(self.merge)
         if self.tabs.isTabVisible(i) == shown:

@@ -182,7 +182,7 @@ def _merge_rule(enc: Optional[EncodeSettings], audio: AudioPlan, plain: Callable
     """The rule for a merge, compared with a plain (stream-copied) merge. plain() is its size, or
     None when no plain merge is possible. A mix re-encodes the audio anyway, and a target size
     already decides the size, so neither has a limit."""
-    applies = enc is not None and enc.revert_if_larger and enc.mode != "target_size" and not audio.needs_filter
+    applies = enc is not None and enc.keeps_original_if_larger and enc.mode != "target_size" and not audio.needs_filter
     return _SizeRule(plain() if applies else None, "a plain merge", "merging without compressing")
 
 

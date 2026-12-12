@@ -825,7 +825,7 @@ class QueueTab(QWidget):
                 it.job.compress = False
             else:
                 it.job.compress = True
-                it.job.encode = (s.presets[preset] if preset in s.presets else s.encode_settings().to_dict())
+                it.job.encode = s.for_job(s.presets[preset] if preset in s.presets else s.encode_settings().to_dict())
                 if isinstance(it.job, J.ClipJob) and not it.job.make_video:
                     it.job.compress = False
         self._edited(items)
@@ -840,7 +840,7 @@ class QueueTab(QWidget):
         first = items[0].job
         start = (replace(EncodeSettings.from_dict(first.encode), chosen={}, method="")
                  if first.compress and first.encode else self.main.settings.encode_settings())
-        dlg = CustomEncodeDialog(start, self.main.encoders, self)
+        dlg = CustomEncodeDialog(start, self.main.encoders, self, self.main)
         if not dlg.exec():
             return
         enc = dlg.form.settings()
@@ -988,7 +988,7 @@ class QueueTab(QWidget):
             comp.addSeparator()
             for name in self.main.settings.shown_presets():
                 act = comp.addAction(name, lambda n=name: self.set_compression(waiting, n))
-                act.setToolTip(preset_summary(self.main.settings.presets[name]))
+                act.setToolTip(preset_summary(self.main.settings.presets[name], self.main.settings.vibrance))
             comp.setToolTipsVisible(True)
             dele = m.addMenu("Delete original")
             dele.addAction("Yes, after the output is checked", lambda: self.set_delete(waiting, True))

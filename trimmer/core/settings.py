@@ -66,7 +66,7 @@ class AppSettings:
     lossless_max_repeat: float = 2.0
     timestamp_is_end: bool = False
     generate_clip_log: bool = False
-    show_replay_merge: bool = True       # False hides the Replay merge tab (and stops watching)
+    show_replay_merge: bool = False      # Settings > Features; False hides the Replay merge tab (and stops watching)
     watch_folder: str = ""              # OBS replay folder to watch for new clips
     watch_enabled: bool = False
     # Queue
@@ -85,6 +85,8 @@ class AppSettings:
     skipped_version: str = ""             # "Skip this version": no popup for this release
     last_update_check: str = ""           # when it last checked, as shown in Settings
     warn_queue_sort: bool = True          # say that sorting the queue changes the order jobs run in
+    # Optional features (Settings > Features); show_replay_merge above is one of them too
+    vibrance: bool = False                # show the Vibrance slider in compression settings and use it
     ui: dict = field(default_factory=dict)
 
     def shown_presets(self) -> list:
@@ -167,3 +169,10 @@ class AppSettings:
 
     def encode_settings(self) -> EncodeSettings:
         return EncodeSettings.from_dict(self.encode)
+
+    def for_job(self, encode: dict) -> dict:
+        """A preset's or the custom settings, as a new job gets them: without the vibrance
+        boost while that feature is turned off (the preset keeps its value for when it's back)."""
+        if self.vibrance or not (encode or {}).get("vibrance"):
+            return dict(encode)
+        return {**encode, "vibrance": 0}

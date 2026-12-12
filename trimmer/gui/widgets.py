@@ -11,12 +11,12 @@ from typing import Optional
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter, QPainterPath,
                            QPen, QShortcut)
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QHBoxLayout,
-                               QHeaderView, QLabel, QMenu, QMessageBox, QSlider, QSpinBox, QStyle, QStyleOptionSlider,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
+                               QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox, QPushButton, QSlider, QSpinBox, QStyle, QStyleOptionSlider,
                                QTableWidget, QToolButton, QTreeWidget, QVBoxLayout, QWidget)
 
 from ..core.describe import preset_summary
-from ..core.encode import CODECS, ENCODERS, VALID_PRESETS, EncodeSettings, give_up_target
+from ..core.encode import CODECS, ENCODERS, VALID_PRESETS, VIBRANCE_MAX, EncodeSettings, give_up_target
 from ..core.util import format_hms_ms
 
 from .theme import apply_theme, clear_icon_path, colour  # noqa: F401  (re-exported)
@@ -323,7 +323,7 @@ def fill_presets(combo: QComboBox, settings):
     combo.setItemData(0, "The custom compression settings in Settings > Compression", Qt.ToolTipRole)
     for name in settings.shown_presets():
         combo.addItem(name)
-        combo.setItemData(combo.count() - 1, preset_summary(settings.presets[name]), Qt.ToolTipRole)
+        combo.setItemData(combo.count() - 1, preset_summary(settings.presets[name], settings.vibrance), Qt.ToolTipRole)
 
 
 def show_preset(combo: QComboBox, settings, name: str):
@@ -336,7 +336,7 @@ def show_preset(combo: QComboBox, settings, name: str):
     if i < 0 and name in settings.presets:
         combo.addItem(name, "hidden")
         i = combo.count() - 1
-        combo.setItemData(i, preset_summary(settings.presets[name]) + "\n" + HIDDEN_NOTE, Qt.ToolTipRole)
+        combo.setItemData(i, preset_summary(settings.presets[name], settings.vibrance) + "\n" + HIDDEN_NOTE, Qt.ToolTipRole)
     combo.setCurrentIndex(max(0, i))
 
 
@@ -733,8 +733,11 @@ class EncodeForm(QWidget):
     """Edit an EncodeSettings. `encoders` = encoder keys that work here."""
     changed = Signal()
 
-    def __init__(self, encoders=None, parent=None):
+    def __init__(self, encoders=None, parent=None, vibrance=False, frame_source=None):
+        """vibrance: show the Vibrance row (Settings > Features). frame_source() gives the
+        (video path, seconds) its preview starts from, or None to ask for a video."""
         super().__init__(parent)
+        self.frame_source = frame_source
         f = QFormLayout(self)
         f.setContentsMargins(0, 0, 0, 0)
         f.setHorizontalSpacing(14)          # labels like "Keyframe every" don't touch their box
@@ -779,6 +782,20 @@ class EncodeForm(QWidget):
             "and very old devices may not play it. Leave off for clips you share.\n"
             "It can't be undone later without re-encoding.")
         self.revert = QCheckBox("Keep the original if compressing would make it bigger")
+        self.vibrance = QSlider(Qt.Horizontal)
+        self.vibrance.setRange(0, VIBRANCE_MAX)
+        self.vibrance.setPageStep(10)
+        self.vibrance.setToolTip("Makes colours more vivid, like NVIDIA Digital Vibrance or Vibrance GUI, whose boost\n"
+                                 "doesn't show in recordings. Dull colours are lifted more than strong ones, so\n"
+                                 "skin and bright HUD colours don't blow out. 0 is off; 30-50% is a good start.\n"
+                                 "Only used when compressing: every frame is re-encoded.")
+        self.vibrance_text = QLabel()
+        self.vibrance_text.setMinimumWidth(48)
+        self.b_vibrance = QPushButton("Preview…")
+        self.b_vibrance.setToolTip("Compare a frame before and after the boost")
+        self.b_vibrance.clicked.connect(lambda: self.preview_vibrance())
+        self.vibrance_row = hbox(self.vibrance, self.vibrance_text, self.b_vibrance, stretch_end=False)
+        self._vibrance_shown = bool(vibrance)
         f.addRow("Method", self.mode)
         f.addRow("Codec", self.codec)
         f.addRow("Encoder", self.encoder)
@@ -822,12 +839,13 @@ class EncodeForm(QWidget):
         f.addRow("Max resolution", self.height_cap)
         f.addRow("Max frame rate", self.fps_cap)
         f.addRow("Keyframe every", self.gop)
+        f.addRow("Vibrance", self.vibrance_row)
         f.addRow("", self.ten_bit)
         f.addRow("", self.revert)
         self.form = f
         for w in (self.mode, self.codec, self.encoder, self.preset, self.audio, self.height_cap, self.fps_cap):
             w.currentIndexChanged.connect(self._update)
-        for w in (self.crf, self.target, self.gop, self.give_up, self.auto3_target):
+        for w in (self.crf, self.target, self.gop, self.give_up, self.auto3_target, self.vibrance):
             w.valueChanged.connect(self._update)
         self.revert.toggled.connect(self._update)
         self.ten_bit.toggled.connect(self._update)
@@ -856,6 +874,12 @@ class EncodeForm(QWidget):
                               if mode == "autoset" else "")
         self.form.setRowVisible(self.target, mode == "target_size")
         self.form.setRowVisible(self.revert, mode != "target_size")
+        self.form.setRowVisible(self.vibrance_row, self._vibrance_shown)
+        v = self.vibrance.value()
+        self.vibrance_text.setText(f"+{v}%" if v else "Off")
+        boosted = self._vibrance_shown and v > 0
+        self.revert.setEnabled(not boosted)
+        self.revert.setToolTip("Not used with vibrance: the original doesn't have the boost." if boosted else "")
         self.encoder.setEnabled(mode != "lossless")
         self.ten_bit.setEnabled(mode == "autoset" or (mode != "lossless" and self.codec.currentData() in ("h265", "av1")))
         self.changed.emit()
@@ -870,7 +894,7 @@ class EncodeForm(QWidget):
             audio=self.audio.currentData(), max_height=self.height_cap.currentData(),
             max_fps=self.fps_cap.currentData(), keyframe_interval=self.gop.value(),
             auto3_target=float(self.auto3_target.value()), revert_if_larger=self.revert.isChecked(),
-            ten_bit=self.ten_bit.isChecked(), give_up=self.give_up.value())
+            ten_bit=self.ten_bit.isChecked(), give_up=self.give_up.value(), vibrance=self.vibrance.value())
         return s.validate()
 
     def set_settings(self, s: EncodeSettings):
@@ -890,7 +914,27 @@ class EncodeForm(QWidget):
         self.revert.setChecked(s.revert_if_larger)
         self.ten_bit.setChecked(s.ten_bit)
         self.give_up.setValue(s.give_up)
+        self.vibrance.setValue(s.vibrance)
         self._update()
+
+    def set_vibrance_shown(self, shown: bool):
+        """Show or hide the Vibrance row (Settings > Features). Hidden, it keeps its value."""
+        self._vibrance_shown = bool(shown)
+        self._update()
+
+    def preview_vibrance(self):
+        from .vibrance import VibrancePreview
+        src = self.frame_source() if self.frame_source else None
+        if src is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Pick a video to preview the vibrance on", "",
+                                                  "Videos (*.mp4 *.mkv *.mov *.flv *.ts *.webm *.avi);;All files (*)")
+            if not path:
+                return None
+            src = (path, None)
+        dlg = VibrancePreview(src[0], src[1], max(10, self.vibrance.value() or 40), self)
+        dlg.open()
+        dlg.accepted.connect(lambda: self.vibrance.setValue(dlg.value()))
+        return dlg
 
 
 def hbox(*widgets, stretch_end=True):

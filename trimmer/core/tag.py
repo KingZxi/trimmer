@@ -34,13 +34,14 @@ def describe_encode(enc, quality=None) -> str:
     codec = _CODEC_NAMES.get(enc.codec, enc.codec)
     if getattr(enc, "uses_ten_bit", False):
         codec += " 10-bit"
+    vib = f", vibrance +{enc.vibrance}%" if getattr(enc, "vibrance", 0) else ""
     if enc.mode == "lossless":
-        return f"{codec}, lossless"
+        return f"{codec}, lossless{vib}"
     if enc.mode == "target_size":
-        return f"{codec}, {enc.target_size_mb:g} MB"
+        return f"{codec}, {enc.target_size_mb:g} MB{vib}"
     if quality is not None:
-        return f"{codec}, q{quality}"
-    return codec
+        return f"{codec}, q{quality}{vib}"
+    return codec + vib
 
 
 def build_tag(previous: str, ops: List[str]) -> str:

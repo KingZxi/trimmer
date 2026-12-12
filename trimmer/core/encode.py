@@ -23,6 +23,7 @@ VALID_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast",
                  "medium", "slow", "slower", "veryslow"]
 
 CODECS = {"h264": "H264", "h265": "H265", "av1": "AV1"}
+VIBRANCE_MAX = 100                    # percent; see vibrance_amount
 ENCODERS = {"software": "Software (CPU)", "nvenc": "NVIDIA NVENC",
             "qsv": "Intel Quick Sync", "amf": "AMD AMF"}
 
@@ -69,6 +70,7 @@ class EncodeSettings:
     give_up: int = 32                 # autoset: quality to give up, 0 (VMAF 99) .. 100 (VMAF 80)
     chosen: dict = field(default_factory=dict)   # autoset: what pick_settings chose for this job
     method: str = ""                  # tag for the name when the CRF came from an analysis
+    vibrance: int = 0                 # colour boost in percent, 0 (off) .. 100; see vibrance_filters
 
     def to_dict(self):
         return asdict(self)
@@ -109,6 +111,10 @@ class EncodeSettings:
             self.chosen = {}
         self.method = str(self.method or "")
         try:
+            self.vibrance = min(VIBRANCE_MAX, max(0, int(round(float(self.vibrance)))))
+        except (TypeError, ValueError):
+            self.vibrance = 0
+        try:
             self.auto3_target = min(99.0, max(80.0, float(self.auto3_target)))
         except (TypeError, ValueError):
             self.auto3_target = 93.0
@@ -134,6 +140,12 @@ class EncodeSettings:
         c = self.chosen
         return replace(self, codec=c["codec"], quality=int(c["quality"]), ten_bit=bool(c.get("ten_bit")),
                        chosen={}, method="autoset")
+
+    @property
+    def keeps_original_if_larger(self) -> bool:
+        """"Keep the original if compressing would make it bigger" applies. Not with vibrance:
+        the original doesn't have the boost, so it isn't the same video in a bigger file."""
+        return self.revert_if_larger and not self.vibrance
 
     @property
     def encoder_name(self) -> str:
@@ -182,17 +194,18 @@ def quality_label(settings: EncodeSettings, quality: int, method: str = None) ->
     """Text appended to output names, e.g. ' (LOSSY), (CRF23, H265, medium)'.
     Same format as the old compressor so existing outputs still make sense."""
     codec = CODECS[settings.codec]
+    vib = f", vibrance +{settings.vibrance}%" if settings.vibrance else ""
     if settings.mode == "lossless":
-        return " (LOSSLESS)"
+        return f" (LOSSLESS){f' ({vib[2:]})' if vib else ''}"
     hw = settings.encoder != "software"
     hw_tag = f" {settings.encoder.upper()}" if hw else ""
     if settings.uses_ten_bit:
         codec += " 10-bit"
     if settings.mode == "target_size":
-        return f" (TARGET {settings.target_size_mb:g}MB), ({codec}{hw_tag}, {settings.preset})"
+        return f" (TARGET {settings.target_size_mb:g}MB), ({codec}{hw_tag}, {settings.preset}{vib})"
     word = "CQ" if hw else "CRF"
     tag = f" {method}" if method else ""
-    return f" (LOSSY), ({word}{quality}{tag}, {codec}{hw_tag}, {settings.preset})"
+    return f" (LOSSY), ({word}{quality}{tag}, {codec}{hw_tag}, {settings.preset}{vib})"
 
 
 def video_filters(settings: EncodeSettings, info: MediaInfo) -> List[str]:
@@ -201,7 +214,65 @@ def video_filters(settings: EncodeSettings, info: MediaInfo) -> List[str]:
         f.append(f"scale=-2:{int(settings.max_height)}:flags=lanczos")
     if settings.max_fps and info.fps and info.fps > settings.max_fps + 0.5:
         f.append(f"fps={settings.max_fps:g}")
+    if settings.vibrance:
+        f += vibrance_filters(settings, info)
     return f
+
+
+# The colour matrix names ffmpeg's scale filter takes, by the colour space a stream is tagged with.
+_SCALE_MATRIX = {"bt709": "bt709", "smpte170m": "bt601", "bt470bg": "bt601", "bt2020nc": "bt2020",
+                 "bt2020c": "bt2020", "fcc": "fcc", "smpte240m": "smpte240m"}
+
+
+# Colour tags setparams can write back (ffprobe prints the same names). Anything else is left off.
+_PRIMARIES = {"bt709", "bt470m", "bt470bg", "smpte170m", "smpte240m", "film", "bt2020", "smpte428",
+              "smpte431", "smpte432", "jedec-p22", "ebu3213"}
+_TRANSFERS = {"bt709", "bt470m", "bt470bg", "smpte170m", "smpte240m", "linear", "log100", "log316",
+              "iec61966-2-4", "bt1361e", "iec61966-2-1", "bt2020-10", "bt2020-12", "smpte2084", "smpte428",
+              "arib-std-b67"}
+_SPACES = {"bt709", "fcc", "bt470bg", "smpte170m", "smpte240m", "ycgco", "bt2020nc", "bt2020c"}
+
+
+def colour_matrix(info: MediaInfo) -> str:
+    """The matrix the video's YUV was made with: its tag, or (untagged) what players assume,
+    BT.709 for HD and BT.601 below 720p."""
+    return _SCALE_MATRIX.get(info.color_space) or ("bt709" if (info.height or 1080) >= 720 else "bt601")
+
+
+def colour_range(info: MediaInfo) -> str:
+    return "pc" if info.color_range in ("pc", "jpeg") or info.pix_fmt.startswith("yuvj") else "tv"
+
+
+def to_rgb_filters(info: MediaInfo, ten_bit: bool = False) -> List[str]:
+    """YUV to RGB with the video's own matrix and range. Left to itself ffmpeg converts with
+    BT.601, which shifts the colours of HD recordings (greens and reds go off)."""
+    return [f"scale=in_color_matrix={colour_matrix(info)}:in_range={colour_range(info)}",
+            "format=gbrp10le" if ten_bit else "format=gbrp"]
+
+
+def vibrance_amount(percent: int) -> float:
+    """ffmpeg's vibrance intensity for a percentage: 100% is 1.0 (the filter goes to 2, which
+    turns most game footage cartoonish)."""
+    return round(max(0, min(VIBRANCE_MAX, percent)) / 100.0, 3)
+
+
+def vibrance_filters(settings: EncodeSettings, info: MediaInfo) -> List[str]:
+    """The vibrance boost: to RGB, ffmpeg's vibrance filter (it lifts dull colours more than ones
+    that are already strong, like NVIDIA's Digital Vibrance), and back to the same YUV format,
+    matrix and range, tagged as the source was so players show it the same way."""
+    out_fmt = settings.pix_fmt or (info.pix_fmt if info.pix_fmt.startswith("yuv") else "yuv420p")
+    deep = "10" in out_fmt or "12" in out_fmt or "16" in out_fmt
+    matrix, rng = colour_matrix(info), colour_range(info)
+    space = info.color_space if info.color_space in _SPACES else {"bt709": "bt709", "bt601": "smpte170m"}.get(matrix)
+    tags = [f"range={rng}"] + ([f"colorspace={space}"] if space else [])
+    tags += [f"color_primaries={info.color_primaries}"] if info.color_primaries in _PRIMARIES else []
+    tags += [f"color_trc={info.color_transfer}"] if info.color_transfer in _TRANSFERS else []
+    return to_rgb_filters(info, deep) + [
+        f"vibrance=intensity={vibrance_amount(settings.vibrance):g}",
+        f"scale=out_color_matrix={matrix}:out_range={rng}",
+        f"format={out_fmt}",
+        "setparams=" + ":".join(tags),
+    ]
 
 
 def output_fps(settings: EncodeSettings, info: MediaInfo) -> float:

@@ -27,6 +27,16 @@ Drop in one clip or hundreds, either as files or whole folders. For each clip yo
   and double-click one to load it into the custom settings. Right-click a
   preset to rename, duplicate, update or delete it (F2, Ctrl+D and Del work
   too). Hover over a preset to see its settings.
+- **Boost vibrance** (optional, turn it on in Settings → Features): a
+  Vibrance slider in the compression settings makes colours more vivid, like
+  NVIDIA Digital Vibrance or Vibrance GUI, whose boost doesn't show in
+  recordings. Dull colours are lifted more than strong ones, so skin and HUD
+  colours don't blow out; 30-50% is a good start. **Preview…** shows a frame
+  of the clip open in Clips before and after. It's part of the compression
+  settings (save it in a preset, e.g. "Discord 10 MB + vibrance"), so it's
+  only used when a clip is compressed, and that clip is re-encoded in full
+  (no lossless copy or smart cut). The name gets `vibrance +40%`. Turning the
+  feature off stops it everywhere, even in presets that have it.
 - **Rip** audio tracks (original, WAV, FLAC, MP3, M4A) or the video on its own.
 - Compressed files get the settings in their name, e.g. `(LOSSY), (CQ28
   auto2, H265 NVENC, medium)`. Turn this off in Settings → Files.
@@ -69,8 +79,8 @@ match, Trimmer re-encodes the whole trim instead and says so in the log.
 
 ![Replay merge tab: sessions and how the clips overlap](replay-merge.png)
 
-Don't use the Replay Buffer? Untick Settings > Replay merge > "Show the
-Replay merge tab" to hide it.
+This tab is off on a new install: turn it on in Settings > Features >
+"Replay merge" (turning it off again hides it).
 
 Click a column header to sort the sessions by time, number of clips, length
 or name; click it again to reverse. Each session's clips stay in time order.
