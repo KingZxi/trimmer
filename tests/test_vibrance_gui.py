@@ -17,6 +17,12 @@ def test_features_page_and_vibrance_slider():
     assert page.isAncestorOf(d.show_merge) and page.isAncestorOf(d.vibrance_on)
     assert d.show_merge.isChecked()                       # window() turns it on for the tests
     assert not AppSettings().show_replay_merge            # a new install starts without it
+    merge_page = titles.index("Replay merge")             # its Settings page follows the box
+    assert d.tabs.isTabVisible(merge_page)
+    d.show_merge.setChecked(False)
+    assert not d.tabs.isTabVisible(merge_page)
+    d.show_merge.setChecked(True)
+    assert d.tabs.isTabVisible(merge_page)
     more, note = d.feature_notes[d.vibrance_on]                  # details stay closed until asked for
     assert note.isHidden()
     more.click()

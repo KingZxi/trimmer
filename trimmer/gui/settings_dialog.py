@@ -119,6 +119,10 @@ class SettingsDialog(QDialog):
             area.setWidget(page)
             area.setMinimumWidth(page.sizeHint().width() + area.verticalScrollBar().sizeHint().width())
             tabs.addTab(area, title)
+        # The Replay merge page only shows while that feature is on (it follows the box at once).
+        merge_page = [t for _, t in pages].index("Replay merge")
+        tabs.setTabVisible(merge_page, self.show_merge.isChecked())
+        self.show_merge.toggled.connect(lambda on: tabs.setTabVisible(merge_page, on))
         tallest = max(page.sizeHint().height() for page, _ in pages)
         room = self.screen().availableGeometry().height() - 60 if self.screen() else 900
         self.resize(max(620, self.width()), max(420, min(tallest + 130, room)))
@@ -364,6 +368,7 @@ class SettingsDialog(QDialog):
             more.setStyleSheet("QPushButton { padding: 1px 4px; min-height: 0; }")
             note = label(text, "muted", wrap=True)
             note.setContentsMargins(26, 0, 0, 2)     # lined up under the box's text
+            note.setAlignment(Qt.AlignLeft | Qt.AlignTop)   # a wrapped label can get more height than it needs
             note.hide()
 
             def toggle(on):
@@ -371,13 +376,13 @@ class SettingsDialog(QDialog):
                 more.setText("Details \u25be" if on else "Details \u25b8")
             more.toggled.connect(toggle)
             cell = QWidget()
-            cell.setProperty("reset_top", True)
             col = QVBoxLayout(cell)
             col.setContentsMargins(0, 0, 0, 0)
             col.setSpacing(0)
             top = hbox(box, more)
             top.layout().setSpacing(2)
             col.addWidget(top)
+            cell.reset_row = top
             col.addWidget(note)
             f.addRow(cell)                            # whole width: no empty label column
             self.feature_notes[box] = (more, note)
@@ -432,12 +437,15 @@ class SettingsDialog(QDialog):
                 policy = b.sizePolicy()
                 policy.setRetainSizeWhenHidden(True)      # rows don't shift as it comes and goes
                 b.setSizePolicy(policy)
-                form.removeWidget(field)
-                cell = hbox(field, b, stretch_end=False)
-                if field.property("reset_top"):          # a row that opens up: keep ↺ by its box
-                    cell.layout().setAlignment(b, Qt.AlignTop)
-                form.setWidget(row, QFormLayout.FieldRole, cell)
-                field.setSizePolicy(QSizePolicy.Expanding, field.sizePolicy().verticalPolicy())
+                top = getattr(field, "reset_row", None)
+                if top is not None:
+                    # A row that opens up (Settings > Features): ↺ goes at the end of its first line,
+                    # and the row stays in the form itself so wrapped text gets the right height.
+                    top.layout().addWidget(b)
+                else:
+                    form.removeWidget(field)
+                    form.setWidget(row, QFormLayout.FieldRole, hbox(field, b, stretch_end=False))
+                    field.setSizePolicy(QSizePolicy.Expanding, field.sizePolicy().verticalPolicy())
 
                 def refresh(_=None, b=b, keys=keys):
                     b.setVisible(any(_value(getattr(self, k)) != defaults[k] for k in keys))
@@ -464,7 +472,7 @@ class SettingsDialog(QDialog):
 
     def show_tab(self, title: str):
         for i in range(self.tabs.count()):
-            if self.tabs.tabText(i) == title:
+            if self.tabs.tabText(i) == title and self.tabs.isTabVisible(i):
                 self.tabs.setCurrentIndex(i)
 
     def _clear_logs(self):
