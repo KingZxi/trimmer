@@ -7,6 +7,7 @@ import math
 import os
 import struct
 import sys
+import weakref
 from pathlib import Path
 from typing import Optional
 
@@ -138,19 +139,57 @@ def to_win_hotkey(text: str):
     return win, vk
 
 
-class GlobalHotkey(QObject, QAbstractNativeEventFilter):
+class _HotkeyFilter(QAbstractNativeEventFilter):
+    """The one Windows message filter for the global keys, installed once and kept for the app's
+    life. Each GlobalHotkey used to install itself and was never taken out, so once its window was
+    gone Qt kept calling into a dead object on every message ("pure virtual method ... not
+    implemented"). And PySide6 6.12 can't compare the event type to bytes ("NotImplementedError:
+    operator not implemented"), which raised on every message once a key was set, so the key
+    did nothing. This runs for every Windows message, so it never raises."""
+
+    def __init__(self):
+        super().__init__()
+        self.keys = weakref.WeakSet()           # GlobalHotkeys with a key registered
+
+    def nativeEventFilter(self, event_type, message):
+        if not self.keys:
+            return False, 0
+        try:
+            if _as_bytes(event_type) != b"windows_generic_MSG":
+                return False, 0
+            from ctypes import wintypes
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message == 0x0312:                                   # WM_HOTKEY
+                for key in list(self.keys):
+                    if key._on and msg.wParam == key._ID:
+                        key.pressed.emit()
+                        return True, 0
+        except Exception:  # noqa: BLE001
+            pass
+        return False, 0
+
+
+_filter: Optional[_HotkeyFilter] = None
+
+
+def _hotkey_filter() -> _HotkeyFilter:
+    global _filter
+    if _filter is None:
+        _filter = _HotkeyFilter()
+        QCoreApplication.instance().installNativeEventFilter(_filter)
+    return _filter
+
+
+class GlobalHotkey(QObject):
     """A key combination that works in every program, even full screen games,
     through Windows' RegisterHotKey. `pressed` fires on the GUI thread."""
     pressed = Signal()
     _ID = 0x7A11
 
     def __init__(self, parent=None):
-        QObject.__init__(self, parent)
-        QAbstractNativeEventFilter.__init__(self)
+        super().__init__(parent)
         self.text = ""
         self._on = False
-        if IS_WINDOWS:
-            QCoreApplication.instance().installNativeEventFilter(self)
 
     def set_key(self, text: str) -> Optional[str]:
         """Use this key (empty = none). Returns a problem to show, or None."""
@@ -170,6 +209,7 @@ class GlobalHotkey(QObject, QAbstractNativeEventFilter):
         if not ctypes.windll.user32.RegisterHotKey(None, self._ID, mods | 0x4000, vk):     # MOD_NOREPEAT
             return f"{text} is already used by another program. Pick another key in Settings."
         self._on = True
+        _hotkey_filter().keys.add(self)
         return None
 
     def clear(self):
@@ -177,24 +217,8 @@ class GlobalHotkey(QObject, QAbstractNativeEventFilter):
             import ctypes
             ctypes.windll.user32.UnregisterHotKey(None, self._ID)
         self._on = False
-
-    def nativeEventFilter(self, event_type, message):
-        # Runs for every Windows message, so it must never raise. PySide6 6.12 on Windows can't
-        # compare the event type to bytes ("NotImplementedError: operator not implemented"), which
-        # raised on every message once a key was set: the key did nothing, and errors piled up.
-        if not self._on:
-            return False, 0
-        try:
-            if _as_bytes(event_type) != b"windows_generic_MSG":
-                return False, 0
-            from ctypes import wintypes
-            msg = wintypes.MSG.from_address(int(message))
-            if msg.message == 0x0312 and msg.wParam == self._ID:      # WM_HOTKEY
-                self.pressed.emit()
-                return True, 0
-        except Exception:  # noqa: BLE001
-            pass
-        return False, 0
+        if _filter is not None:
+            _filter.keys.discard(self)
 
 
 def _as_bytes(value) -> bytes:

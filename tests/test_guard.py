@@ -155,9 +155,12 @@ def test_hotkey_parsing():
 
 
 def test_hotkey_message_is_caught_whatever_type_the_event_name_has():
-    """PySide6 6.12 on Windows couldn't compare the event type to bytes, so the filter raised on
-    every message once a key was set (the key did nothing). Run the filter with a WM_HOTKEY
-    message here, with the event name as each type PySide6 has passed."""
+    """On Windows the global key did nothing: PySide6 6.12 couldn't compare the event type to
+    bytes, so the filter raised on every message once a key was set, and each window's filter
+    stayed installed after the window was gone (Qt then called a dead object). Now one filter
+    for the whole app passes WM_HOTKEY to the keys still set, with the event name as each type
+    PySide6 has passed, and never raises."""
+    import gc
     from ctypes import addressof, wintypes
 
     from PySide6.QtCore import QByteArray
@@ -174,19 +177,31 @@ def test_hotkey_message_is_caught_whatever_type_the_event_name_has():
         def data(self):
             return self.b
 
+    f = sh._hotkey_filter()
+    assert sh._hotkey_filter() is f      # installed once for the app
     g = sh.GlobalHotkey()
-    g._on = True                         # as after RegisterHotKey on Windows
+    g._on = True                         # as set_key does after RegisterHotKey on Windows
+    f.keys.add(g)
     hits = []
     g.pressed.connect(lambda: hits.append(1))
     msg = wintypes.MSG()
     msg.message, msg.wParam = 0x0312, sh.GlobalHotkey._ID
     for name in (b"windows_generic_MSG", QByteArray(b"windows_generic_MSG"), NoCompare(b"windows_generic_MSG")):
-        assert g.nativeEventFilter(name, addressof(msg)) == (True, 0)
+        assert f.nativeEventFilter(name, addressof(msg)) == (True, 0)
     assert len(hits) == 3
     msg.wParam = 1                       # another program's key
-    assert g.nativeEventFilter(NoCompare(b"windows_generic_MSG"), addressof(msg)) == (False, 0)
-    assert g.nativeEventFilter(NoCompare(b"xcb_generic_event_t"), 0) == (False, 0)
-    assert g.nativeEventFilter(object(), object()) == (False, 0)          # never raises
+    assert f.nativeEventFilter(NoCompare(b"windows_generic_MSG"), addressof(msg)) == (False, 0)
+    assert f.nativeEventFilter(NoCompare(b"xcb_generic_event_t"), 0) == (False, 0)
+    assert f.nativeEventFilter(object(), object()) == (False, 0)          # never raises
+    msg.wParam = sh.GlobalHotkey._ID
+    g.clear()                            # a cleared key gets nothing
+    assert f.nativeEventFilter(b"windows_generic_MSG", addressof(msg)) == (False, 0)
+    g._on = True
+    f.keys.add(g)
+    del g                                # a key whose window is gone is dropped, not called
+    gc.collect()
+    assert not f.keys
+    assert f.nativeEventFilter(b"windows_generic_MSG", addressof(msg)) == (False, 0)
     assert len(hits) == 3
 
 
