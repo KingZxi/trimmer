@@ -11,6 +11,7 @@ Two paths:
           in a single pass, so footage is only ever re-encoded once.
 """
 
+import json
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -166,7 +167,7 @@ def _video_end(path: Path) -> Optional[float]:
     return end
 
 
-def cut_audio_copy(ranges: List[tuple], tmpdir: Path, cancel: CancelToken = None) -> Path:
+def cut_audio_copy(ranges: List[tuple], tmpdir: Path, cancel: CancelToken = None, lead_out: list = None) -> Path:
     """All audio tracks over the ranges (file, start, stop) [start, stop)
     (stop None = to the end), joined end to end without re-encoding.
     Returns an ffconcat list of the pieces.
@@ -176,7 +177,10 @@ def cut_audio_copy(ranges: List[tuple], tmpdir: Path, cancel: CancelToken = None
     alone that error adds up at every join and the sound drifts away from
     the picture. Here each cut picks the packet that keeps the running
     total in step with the picture, so every part stays within half a
-    packet of it, however many parts there are."""
+    packet of it, however many parts there are.
+
+    `lead_out`, if given, gets the -itsoffset the joined audio needs to line up with a picture
+    cut at ranges[0]'s start (see _concat_lead)."""
     cache = {}
     lines = ["ffconcat version 1.0"]
     drift = 0.0                       # audio written minus picture written so far
@@ -205,6 +209,10 @@ def cut_audio_copy(ranges: List[tuple], tmpdir: Path, cancel: CancelToken = None
         # Every packet is played in full once joined: a file's last packet
         # is often marked shorter, but that only holds at the very end.
         first, last = sel[0][0], sel[-1][0] + frame
+        if i == 0 and lead_out is not None:
+            # The joined audio is delayed by this part's lead (see lead_out), so later cuts keep in
+            # step with that instead of with a sound starting exactly on the first frame.
+            drift += first - start
         if stop is not None:
             drift += (last - first) - (stop - start)
         piece = tmpdir / f"audio{i}.mka"
@@ -219,9 +227,28 @@ def cut_audio_copy(ranges: List[tuple], tmpdir: Path, cancel: CancelToken = None
         if not r.ok:
             raise ff.failure("Cutting the audio failed", r)
         lines.append(ff.concat_file(piece))
+        if i == 0 and lead_out is not None:
+            lead_out.append(_concat_lead(piece, first - start))
     path = tmpdir / "audio.ffconcat"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+def _concat_lead(piece: Path, wanted: float) -> float:
+    """How far to delay the joined audio so its first packet plays `wanted` seconds after the
+    picture's first frame. The concat demuxer starts each file at its start time, which needn't be
+    its first packet: newer ffmpeg builds carry the source's 1024-sample AAC priming onto the cut
+    piece, so the .mka starts 21 ms after its first packet and the sound came out 21 ms early.
+    Measured rather than assumed, so it holds for any ffmpeg version."""
+    out = ff.run_quiet([ff.ffprobe_bin(), "-v", "error", "-select_streams", "a:0", "-show_entries",
+                        "packet=pts_time:format=start_time", "-read_intervals", "%+#1", "-of", "json", str(piece)])
+    try:
+        d = json.loads(out.stdout)
+        pkt = float(d["packets"][0]["pts_time"])
+        start = float(d["format"]["start_time"])
+    except (ValueError, KeyError, IndexError, TypeError):
+        return wanted
+    return wanted - (pkt - start)
 
 
 def copy_compatible(spans: List[Span]) -> Optional[str]:
@@ -550,9 +577,11 @@ def _render_copy(spans, out_path, audio: AudioPlan, include_video, mixed_label, 
                 # unused early audio from shifting the picture.
                 # (cut_audio_copy takes the file's own times, which needn't start at 0.)
                 st = [s.info.start_time for s in spans]
+                lead = []
                 alist = cut_audio_copy([(s.path, s.start + t, s.stop + t if s.cuts_end else None)
-                                        for s, t in zip(spans, st)], Path(td), cancel)
-                args = ["-copyts"] + args + ["-f", "concat", "-safe", "0", "-i", str(alist)]
+                                        for s, t in zip(spans, st)], Path(td), cancel, lead_out=lead)
+                shift = ["-itsoffset", f"{lead[0]:.6f}"] if lead and abs(lead[0]) > 0.0005 else []
+                args = ["-copyts"] + args + shift + ["-f", "concat", "-safe", "0", "-i", str(alist)]
 
         maps = ["-map", "0:v:0"] if video else []
         if selected and audio.needs_filter:
