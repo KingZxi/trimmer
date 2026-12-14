@@ -100,3 +100,36 @@ def test_h265_target_size_two_pass(work):
                  target_size_mb=1.0, audio="64")
     assert stream(f)["pix_fmt"] == "yuv420p"
     assert f.stat().st_size <= 1.1 * 1024 * 1024
+
+
+def ten_bit_source(work):
+    """A 4 s 10-bit H.265 recording, like an HDR capture."""
+    made = fx._made("ten bit.mp4", ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4"],
+                    ["-c:v", "libx265", "-preset", "ultrafast", "-pix_fmt", "yuv420p10le",
+                     "-x265-params", "log-level=error"])
+    return fx._copied(made, work / "ten_bit_src" / "HDR clip.mp4")
+
+
+def test_ten_bit_source_is_made_eight_bit_unless_ten_bit_is_on(work):
+    """A 10-bit recording stayed 10-bit with 10-bit off: H.264 "High 10", which browsers, Discord
+    and most phones can't play."""
+    src = ten_bit_source(work)
+    for codec in ("h264", "h265"):
+        s = stream(compress(src, fresh(work, f"out_from10_{codec}"), codec=codec, quality=30))
+        assert s["pix_fmt"] == "yuv420p" and "10" not in s["profile"], s
+    f = compress(src, fresh(work, "out_from10_on"), codec="h265", quality=30, ten_bit=True)
+    assert stream(f)["pix_fmt"] == "yuv420p10le"
+
+
+def test_eight_bit_format_for_each_encoder():
+    info = MediaInfo(path="x.mp4")
+    for fmt in ("yuv420p10le", "p010le", "yuv444p", "yuvj420p", "bgra"):
+        info.pix_fmt = fmt
+        for enc, want in (("software", "yuv420p"), ("nvenc", "nv12"), ("qsv", "nv12"), ("amf", "nv12")):
+            a = video_codec_args(EncodeSettings(codec="h264", encoder=enc), info, quality=28)
+            assert a[a.index("-pix_fmt") + 1] == want, (fmt, enc, a)
+    for fmt in ("yuv420p", "nv12", ""):              # already plain 8-bit (or unknown): left alone
+        info.pix_fmt = fmt
+        assert "-pix_fmt" not in video_codec_args(EncodeSettings(codec="h264"), info, quality=28)
+    info.pix_fmt = "yuv420p10le"                     # lossless keeps every bit
+    assert "-pix_fmt" not in video_codec_args(EncodeSettings(codec="h265", mode="lossless"), info)

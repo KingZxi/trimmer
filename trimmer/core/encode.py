@@ -261,6 +261,8 @@ def vibrance_filters(settings: EncodeSettings, info: MediaInfo) -> List[str]:
     that are already strong, like NVIDIA's Digital Vibrance), and back to the same YUV format,
     matrix and range, tagged as the source was so players show it the same way."""
     out_fmt = settings.pix_fmt or (info.pix_fmt if info.pix_fmt.startswith("yuv") else "yuv420p")
+    if not settings.pix_fmt and settings.mode != "lossless" and re.search(r"p01[06]|p1[026]", out_fmt):
+        out_fmt = "yuv420p"             # a deep source made 8-bit, as video_codec_args does without vibrance
     deep = "10" in out_fmt or "12" in out_fmt or "16" in out_fmt
     matrix, rng = colour_matrix(info), colour_range(info)
     space = info.color_space if info.color_space in _SPACES else {"bt709": "bt709", "bt601": "smpte170m"}.get(matrix)
@@ -349,10 +351,21 @@ def video_codec_args(settings: EncodeSettings, info: MediaInfo, quality: Optiona
         args += ["-pix_fmt", settings.pix_fmt]
         if name in _TEN_BIT_PROFILE:
             args += ["-profile:v", _TEN_BIT_PROFILE[name]]
-    # Broadest playback support for 8-bit lossy output.
-    elif settings.mode != "lossless" and info.pix_fmt in ("yuvj420p", "yuv444p", "yuv422p", "rgb24", "bgra", "bgr0"):
-        args += ["-pix_fmt", "yuv420p"]
+    elif settings.mode != "lossless" and info.pix_fmt not in _PLAIN_8BIT:
+        # Plain 8-bit 4:2:0 plays everywhere. Without this a 10-bit (HDR) recording stayed 10-bit with
+        # 10-bit turned off: H.264 "High 10", which browsers, Discord and most phones can't play.
+        args += ["-pix_fmt", eight_bit_format(settings)]
     return args
+
+
+# Pixel formats that are already plain 8-bit 4:2:0 ("" = unknown: left to the encoder).
+_PLAIN_8BIT = ("", "yuv420p", "nv12")
+
+
+def eight_bit_format(settings: EncodeSettings) -> str:
+    """The 8-bit 4:2:0 format a lossy encode without 10-bit is fed: hardware encoders take NV12
+    (Quick Sync takes nothing else), the software ones planar yuv420p."""
+    return "yuv420p" if settings.encoder_name.startswith("lib") else "nv12"
 
 
 def can_copy_audio(codec: str, container: str) -> bool:
