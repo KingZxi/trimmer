@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.2 (not released yet)
+## 1.4.2 (2026-12-14)
 
 - A 10-bit (HDR) recording compressed with 10-bit off stays 10-bit no more: it's saved as plain
   8-bit video. Before, H.264 came out as "High 10", which browsers, Discord and most phones can't
