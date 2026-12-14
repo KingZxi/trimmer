@@ -184,6 +184,21 @@ def test_auto3_slider_goes_below_90():
     f.close()
 
 
+def test_gpu_encoder_is_kept_when_this_pc_has_not_found_it():
+    """With the encoder check not finished (or not finding it), the form switched a saved NVENC
+    choice to Software (CPU) without a word, and OK saved that."""
+    f = EncodeForm(["software"])
+    f.set_settings(EncodeSettings(codec="h265", encoder="nvenc", quality=28))
+    assert f.settings().encoder == "nvenc"
+    assert f.encoder.currentText().endswith("(not found on this PC)")
+    f.set_encoders(["software", "nvenc"])            # found after all
+    assert f.settings().encoder == "nvenc" and "not found" not in f.encoder.currentText()
+    assert f.encoder.count() == 2
+    f.set_settings(EncodeSettings(codec="h265", encoder="software"))
+    assert f.settings().encoder == "software" and f.encoder.count() == 2
+    f.close()
+
+
 def test_list_corners_stay_rounded():
     """The header and the corner between scroll bars mustn't paint square corners past the lists'
     rounded edges (a tester spotted the header's corner poking out)."""

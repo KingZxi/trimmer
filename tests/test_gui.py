@@ -1527,3 +1527,93 @@ def test_help_menu_and_tidier_layout(monkeypatch):
     pump(30, lambda: not m.paths)
     assert not m.sessions and m.tree.topLevelItemCount() == 0
     w.close()
+
+
+def test_clear_while_files_are_still_being_read(monkeypatch):
+    """Clear pressed while dropped files were still being read: they came back once the reading
+    finished."""
+    import threading
+    import time as time_mod
+    from trimmer.gui import merge_tab
+    rep = replays()
+    w = window(WORK / "out_clear_reading")
+    m = w.merge
+    reading = threading.Event()
+    real_load = merge_tab.mg.load_clips
+
+    def slow_load(*a, **k):                 # 50 replays take a while to read
+        reading.set()
+        time_mod.sleep(0.5)
+        return real_load(*a, **k)
+    monkeypatch.setattr(merge_tab.mg, "load_clips", slow_load)
+    m.add_paths(sorted(rep.iterdir()))
+    assert reading.wait(10)
+    m.clear()
+    w.clips.add_paths([gameplay_clip()])
+    w.clips.clear()
+    pump(30, lambda: not any(t.isRunning() for t in m.tasks + w.clips.tasks))
+    pump(0.3)
+    assert not m.paths and not m.sessions and m.tree.topLevelItemCount() == 0
+    assert not w.clips.entries and w.clips.table.rowCount() == 0
+    paths = sorted(rep.iterdir())
+    m.add_paths(paths[:2])                  # two reads in a row: the newer one is what shows
+    m.add_paths(paths[2:])
+    pump(30, lambda: sum(len(s.clips) for s in m.sessions) == len(paths))
+    pump(0.5)
+    assert sum(len(s.clips) for s in m.sessions) == len(paths)
+    w.close()
+
+
+def test_job_added_as_the_queue_finishes_still_runs(monkeypatch):
+    """A job added (or Start pressed) in the moment the queue was finishing waited with nothing to
+    run it, and Start stayed greyed out."""
+    import time as time_mod
+    from trimmer.core.jobs import ClipJob
+    from trimmer.gui import queue_tab as qt_mod
+    from trimmer.gui import worker
+    real_run = worker.QueueRunner.run
+
+    def slow_end(self):                    # the thread ends a little after its last job
+        real_run(self)
+        time_mod.sleep(0.5)
+    monkeypatch.setattr(worker.QueueRunner, "run", slow_end)
+    out = WORK / "out_finish_race"
+    w = window(out)
+    q = w.queue
+    q.auto_start.setChecked(False)
+    late = []
+    real_done = qt_mod.QueueTab._batch_done
+
+    def done_then_add(self, summary, stopped):
+        real_done(self, summary, stopped)
+        if not late:
+            late.append(ClipJob(str(gameplay_clip()), options=JobOptions(output_dir=str(out),
+                                                                          conflict_policy="rename")))
+            self.add_jobs(late, start=False)
+            assert self.is_running()           # still ending
+            self.start()
+    monkeypatch.setattr(qt_mod.QueueTab, "_batch_done", done_then_add)
+    q.add_jobs([ClipJob(str(gameplay_clip()), options=JobOptions(output_dir=str(out), conflict_policy="rename"))],
+               start=False)
+    q.start()
+    pump(60, lambda: late and q.items[-1].status not in ("queued", "running"))
+    assert len(q.items) == 2 and q.items[-1].status == "done", [i.status for i in q.items]
+    pump(5, lambda: not q.is_running())
+    assert not q.is_running()
+    w.close()
+
+
+
+def test_pausing_the_queue_holds_the_auto_settings_analysis():
+    """A pause (by hand or for a game) held the running job but not the auto settings analysis
+    or size estimate, which encode samples for minutes."""
+    from trimmer.core.ffmpeg import CancelToken
+    w = window(WORK / "out_pause_analysis")
+    q = w.queue
+    q._est_cancel = token = CancelToken()
+    q._paused_changed(True)
+    assert token.paused
+    q._paused_changed(False)
+    assert not token.paused
+    q._est_cancel = None
+    w.close()

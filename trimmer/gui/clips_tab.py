@@ -93,6 +93,7 @@ class ClipsTab(OwnOptions, QWidget):
         self.fingerprints = {}
         self.current = None
         self.tasks = []
+        self._add_gen = 0             # bumped by Clear: files still being read then aren't added
         self._restore = {}            # path -> [saved edit state], applied as the clips finish loading
         self._restore_select = []
         self.shared = copy_opts(DEFAULT_OPTS)   # options of every clip without its own
@@ -424,8 +425,9 @@ class ClipsTab(OwnOptions, QWidget):
                     out.append((p, None, None, str(e)))
             return out
 
+        gen = self._add_gen
         t = Task(work, parent=self)
-        t.done.connect(self._add_probed)
+        t.done.connect(lambda r: gen == self._add_gen and self._add_probed(r))
         self.tasks.append(t)
         t.start()
 
@@ -729,6 +731,7 @@ class ClipsTab(OwnOptions, QWidget):
         return parts
 
     def clear(self):
+        self._add_gen += 1
         self.entries.clear()
         self.fingerprints.clear()
         self.table.setRowCount(0)

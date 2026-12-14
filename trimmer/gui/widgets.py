@@ -858,9 +858,16 @@ class EncodeForm(QWidget):
         for k in ENCODERS:
             if k in encoders:
                 self.encoder.addItem(ENCODERS[k], k)
-        i = self.encoder.findData(cur)
-        self.encoder.setCurrentIndex(max(0, i))
+        self._keep_encoder(cur)
         self.encoder.blockSignals(False)
+
+    def _keep_encoder(self, key):
+        """Select encoder `key`, listing it even when this PC's check didn't find it (yet: the check
+        runs in the background at start-up). It used to switch to Software (CPU) without a word, so
+        pressing OK saved the CPU encoder over a GPU one."""
+        if key and key in ENCODERS and self.encoder.findData(key) < 0:
+            self.encoder.addItem(f"{ENCODERS[key]} (not found on this PC)", key)
+        self.encoder.setCurrentIndex(max(0, self.encoder.findData(key)))
 
     def _update(self):
         mode = self.mode.currentData()
@@ -901,7 +908,7 @@ class EncodeForm(QWidget):
         key = s.mode if s.mode != "lossy" else (s.quality if s.quality in ("auto2", "auto3", "autoset") else "crf")
         self.mode.setCurrentIndex(max(0, self.mode.findData(key)))
         self.codec.setCurrentIndex(max(0, self.codec.findData(s.codec)))
-        self.encoder.setCurrentIndex(max(0, self.encoder.findData(s.encoder)))
+        self._keep_encoder(s.encoder)
         if isinstance(s.quality, int):
             self.crf.setValue(s.quality)
         self.preset.setCurrentText(s.preset)

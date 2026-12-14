@@ -105,6 +105,9 @@ class QueueTab(QWidget):
         self._est_task = None
         self._to_estimate = []
         self._start_when_ready = False   # auto-start once every job's settings are chosen
+        self._stopped = False            # the last run ended with Stop all
+        self._batch_over = False         # the runner has finished its jobs (its thread may still be ending)
+        self._start_after = False        # Start was asked for in that moment: start once it has ended
         self.on_finished = {}       # id(job) -> callback(item), for jobs another tab wants to follow up on
         self._build()
 
@@ -481,6 +484,8 @@ class QueueTab(QWidget):
             return
         self._estimating = item
         self._est_cancel = token = ff.CancelToken()
+        if self.paused and self.is_running():
+            token.pause()               # the queue is paused (by hand, or for a game): so is this
         job = item.job
         asked = dict(job.encode or {})       # the settings being analysed
         t = Task(lambda: prepare_job(replace(job, encode=asked), token, lambda d, n: t.step.emit(d, n)),
@@ -570,6 +575,9 @@ class QueueTab(QWidget):
             self.start()
 
     def start(self):
+        if self.is_running() and self._batch_over:
+            self._start_after = True        # the runner is ending: start again once it has
+            return
         if self.is_running() or not any(i.status == "queued" for i in self.items):
             return
         if self._choosing():
@@ -588,6 +596,8 @@ class QueueTab(QWidget):
         self.runner.release.connect(self._release)
         self.runner.paused_changed.connect(self._paused_changed)
         self.runner.batch_finished.connect(self._batch_done)
+        self.runner.finished.connect(lambda r=self.runner: self._runner_ended(r))
+        self._stopped = self._batch_over = self._start_after = False
         self.runner.start()
         self.running_changed.emit(True)
         self._buttons()
@@ -602,6 +612,10 @@ class QueueTab(QWidget):
 
     def _paused_changed(self, paused):
         self.paused = paused
+        # Choosing auto settings and estimating sizes encode samples for minutes: a pause (above all
+        # the one for a full screen game) has to hold them too, not only the running job.
+        if self._est_cancel is not None:
+            (self._est_cancel.pause if paused else self._est_cancel.resume)()
         if paused:
             self.pause_after.setChecked(False)
             self.status.emit("Queue paused. Press Resume to carry on.")
@@ -662,7 +676,11 @@ class QueueTab(QWidget):
     def _batch_done(self, summary, stopped):
         if self.closing:
             return
+        self._stopped = stopped
+        self._batch_over = True
         self.paused = False
+        if self._est_cancel is not None:
+            self._est_cancel.resume()   # it was held with the queue (Stop all while paused)
         self.summary.setText("Last run: " + summary)
         self.status.emit("Queue finished. " + summary)
         self.running_changed.emit(False)
@@ -675,6 +693,20 @@ class QueueTab(QWidget):
             self.open_output(last=True)
         elif action == "sleep":
             self._sleep_countdown()
+
+    def _runner_ended(self, runner):
+        """The runner's thread has really ended (batch_finished comes a moment before, while it is
+        still "running"). Jobs added or retried in that moment were left waiting with nothing to run
+        them, and the buttons still showed a running queue: start those jobs, and redraw."""
+        if self.closing or runner is not self.runner:
+            return
+        runner.wait(2000)
+        self.running_changed.emit(self.is_running())
+        self._buttons()
+        again = self._start_after or (not self._stopped and self.auto_start.isChecked())
+        self._start_after = False
+        if again and not self.is_running() and any(i.status == "queued" for i in self.items):
+            self.start()
 
     def _sleep_countdown(self, seconds=30):
         box = QMessageBox(QMessageBox.Information, "Queue finished",

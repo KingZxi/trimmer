@@ -172,6 +172,7 @@ class MergeTab(OwnOptions, QWidget):
         self.paths = []
         self.sessions = []
         self.tasks = []
+        self._detect_gen = 0        # only the latest detection's result is shown
         self._saved = []            # saved ticks, names and options, applied when detection finishes
         self.shared = copy_opts(DEFAULT_OPTS)   # options of every session without its own
         self.custom = {}            # id(session) -> that session's own options
@@ -533,6 +534,7 @@ class MergeTab(OwnOptions, QWidget):
         self.watch_hint.setText(f"{folder} is gone, stopped watching")
 
     def clear(self):
+        self._detect_gen += 1       # a detection still running mustn't bring the clips back
         self.paths, self.sessions = [], []
         self.used, self.custom = {}, {}
         self.tree.clear()
@@ -541,15 +543,20 @@ class MergeTab(OwnOptions, QWidget):
     def detect(self):
         mopts = self._opts().merge_options()
         notes = []
-        self.status.emit(f"Reading {len(self.paths)} clip(s)…")
+        paths = list(self.paths)
+        self._detect_gen += 1
+        gen = self._detect_gen
+        self.status.emit(f"Reading {len(paths)} clip(s)…")
 
         def work():
-            clips, skipped = mg.load_clips(self.paths, mopts, notes.append)
+            clips, skipped = mg.load_clips(paths, mopts, notes.append)
             return mg.plan_sessions(clips, mopts, notes.append), skipped
 
+        # A slower, older detection (or one from before Clear) finishing last would put back a
+        # stale list: a replay just added or removed, or every cleared clip.
         t = Task(work, parent=self)
-        t.done.connect(lambda r: self._show(r[0], r[1], notes))
-        t.failed.connect(lambda m: self.status.emit(f"Couldn't read the clips: {m}"))
+        t.done.connect(lambda r: gen == self._detect_gen and self._show(r[0], r[1], notes))
+        t.failed.connect(lambda m: gen == self._detect_gen and self.status.emit(f"Couldn't read the clips: {m}"))
         self.tasks.append(t)
         t.start()
 
