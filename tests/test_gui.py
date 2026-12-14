@@ -233,7 +233,10 @@ def test_queue_editing_pause_and_retry():
     assert "→" in q.table.item(1, 6).text() or q.table.item(1, 6).text() == "Kept original"
     assert (other / "Short one.mp4").exists()
 
-    # retry a cancelled job
+    # retry a cancelled job. Wait for the queue to really stop first: the job shows as done a
+    # moment before the queue looks for the next one, and it would run the retried job again.
+    pump(10, lambda: not q.is_running())
+    assert not q.is_running()
     q.retry([a])          # not failed: nothing happens
     assert a.status in ("done", "reverted")
     a.status = "cancelled"

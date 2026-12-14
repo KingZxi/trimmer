@@ -50,6 +50,16 @@ def close_dialog(request):
     # have to restyle all of them.
     from PySide6.QtCore import QCoreApplication, QEvent
     from PySide6.QtWidgets import QApplication
+    from trimmer.gui.worker import QueueRunner
+    # A queue left running by a test that failed partway is stopped first. Freeing its window
+    # while the thread runs makes Qt abort the whole run, which hides every later result.
+    for w in QApplication.topLevelWidgets():
+        for r in w.findChildren(QueueRunner):
+            if r.isRunning():
+                r.stop()
+                r.answer_conflict("cancel")     # a job waiting on "file already exists"
+                r.released()
+                r.wait(30000)
     for w in QApplication.topLevelWidgets():
         w.close()
         w.deleteLater()
