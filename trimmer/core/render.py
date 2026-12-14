@@ -192,7 +192,10 @@ def cut_audio_copy(ranges: List[tuple], tmpdir: Path, cancel: CancelToken = None
         hi = float("inf") if stop is None else stop + drift - half
         sel = [(t, d) for t, d in packets if lo <= t < hi]
         if not sel:
-            raise ff.FFmpegError(f"no audio found between {start:.2f}s and {stop:.2f}s")
+            # (stop is None for a part that runs to the end; formatting it crashed the job.)
+            until = "the end" if stop is None else f"{stop:.2f}s"
+            raise ff.FFmpegError(f"the audio stops before this part: no audio found between {start:.2f}s and "
+                                 f"{until}. Untick its audio tracks to save this part without sound.")
         # Every packet is played in full once joined: a file's last packet
         # is often marked shorter, but that only holds at the very end.
         first, last = sel[0][0], sel[-1][0] + frame
@@ -627,7 +630,8 @@ def verify_output(path: Path, expected_duration: float, expect_video: bool = Tru
     if expect_video and not info.has_video:
         return "output has no video stream"
     if n_audio is not None and len(info.audio) != n_audio:
-        return f"output has {len(info.audio)} audio track(s), expected {n_audio}"
+        hint = " (the original's sound may stop before the part kept)" if not info.audio else ""
+        return f"output has {len(info.audio)} audio track(s), expected {n_audio}{hint}"
     if expected_duration > 0 and abs(info.duration - expected_duration) > length_tolerance(expected_duration):
         return WrongLength(info.duration, expected_duration)
     return None
