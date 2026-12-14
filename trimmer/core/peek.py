@@ -14,6 +14,21 @@ import numpy as np
 from . import ffmpeg as ff
 
 RATE = 8000                     # waveform decode rate (Hz, mono)
+FULL_RATE_SECONDS = 1200        # longer recordings are decoded at a lower rate, so memory stays small
+
+
+def _rate(path: Path) -> int:
+    """The decode rate for this file: RATE up to 20 minutes, then lower (never under 1 kHz). A
+    2-hour recording at 8 kHz took about half a gigabyte of memory just to draw the waveform."""
+    try:
+        duration = ff.probe(path).duration
+    except (ff.FFmpegError, OSError):
+        return RATE
+    if not duration or duration <= FULL_RATE_SECONDS:
+        return RATE
+    return max(1000, int(RATE * FULL_RATE_SECONDS / duration))
+
+
 _cache: Dict[tuple, object] = {}
 
 
@@ -48,7 +63,7 @@ def waveform(path, buckets=1000, track=None) -> np.ndarray:
             cmd += ["-filter_complex", f"{ins}amix=inputs={n}:normalize=0[a]", "-map", "[a]"]
         else:
             cmd += ["-map", "0:a:0"]
-        cmd += ["-ac", "1", "-ar", str(RATE), "-f", "s16le", "-"]
+        cmd += ["-ac", "1", "-ar", str(_rate(path)), "-f", "s16le", "-"]
         raw = ff.run_bytes(cmd).stdout
         pcm = np.abs(np.frombuffer(raw[:len(raw) // 2 * 2], dtype="<i2").astype(np.float32)) / 32768.0
         if len(pcm):

@@ -110,6 +110,19 @@ class EncodeSettings:
                 or self.chosen.get("codec") not in CODECS:
             self.chosen = {}
         self.method = str(self.method or "")
+        # Numbers from a hand-edited or damaged settings file: the wrong type crashed later, in the
+        # middle of building a job.
+        for name, kind, default, high in (("target_size_mb", float, 25.0, 1e6), ("max_height", int, 0, 10000),
+                                          ("max_fps", float, 0, 1000), ("keyframe_interval", float, 0, 60)):
+            v = getattr(self, name)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= high:
+                continue                    # as it was (an int stays an int)
+            try:
+                v = float(v)
+            except (TypeError, ValueError):
+                v = default
+            v = min(high, max(0, v)) if v == v else default        # NaN -> default
+            setattr(self, name, kind(v))
         try:
             self.vibrance = min(VIBRANCE_MAX, max(0, int(round(float(self.vibrance)))))
         except (TypeError, ValueError):

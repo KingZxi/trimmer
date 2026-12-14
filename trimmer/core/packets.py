@@ -47,14 +47,14 @@ class PacketList:
 _packet_cache: Dict[tuple, PacketList] = {}
 
 
-def _probe_packets(path: Path, stream: str, with_hash: bool):
+def _probe_packets(path: Path, stream: str, with_hash: bool, cancel: CancelToken = None):
     entries = "packet=pts_time,dts_time,flags" + (",data_hash" if with_hash else "")
     cmd = [ff.ffprobe_bin(), "-v", "error", "-select_streams", stream, "-show_entries", entries]
     if with_hash:
         cmd += ["-show_data_hash", "md5"]
     cmd += ["-of", "csv=p=0", str(path)]
     rows = []
-    for line in ff.run_quiet(cmd).stdout.splitlines():
+    for line in ff.run_quiet(cmd, cancel=cancel).stdout.splitlines():
         parts = line.strip().split(",")
         if len(parts) < 3:
             continue
@@ -67,12 +67,12 @@ def _probe_packets(path: Path, stream: str, with_hash: bool):
     return rows
 
 
-def _video_hashes(path: Path, codec: str) -> List[str]:
+def _video_hashes(path: Path, codec: str, cancel: CancelToken = None) -> List[str]:
     args = ["-v", "error", "-i", str(path), "-map", "0:v:0", "-c", "copy"]
     if codec in _STRIP_UNITS:
         args += ["-bsf:v", _STRIP_UNITS[codec]]
     args += ["-f", "framemd5", "-"]
-    out = ff.run_quiet([ff.ffmpeg_bin()] + args)
+    out = ff.run_quiet([ff.ffmpeg_bin()] + args, cancel=cancel)     # Cancel and Pause reach it too
     hashes = []
     for line in out.stdout.splitlines():
         if line.startswith("#") or not line.strip():
@@ -93,14 +93,14 @@ def read_packets(path, kind: str = "video", cancel: CancelToken = None) -> Packe
     pl = PacketList(path)
     if kind == "video":
         info = ff.probe(path)
-        rows = _probe_packets(path, "v:0", with_hash=False)
-        hashes = _video_hashes(path, info.video_codec)
+        rows = _probe_packets(path, "v:0", with_hash=False, cancel=cancel)
+        hashes = _video_hashes(path, info.video_codec, cancel)
         if len(hashes) != len(rows):
             # Packet counts disagree: don't trust the pairing.
             _packet_cache[key] = pl
             return pl
     else:
-        rows = _probe_packets(path, "a:0", with_hash=True)
+        rows = _probe_packets(path, "a:0", with_hash=True, cancel=cancel)
         hashes = [r[3] for r in rows]
     for (pts, dts, k, _), h in zip(rows, hashes):
         pl.hashes.append(h)

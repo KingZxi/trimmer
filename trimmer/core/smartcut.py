@@ -181,9 +181,8 @@ def plan_span(span: Span) -> List[Piece]:
 
 def _framemd5(args: List[str], cancel: CancelToken) -> List[str]:
     out = ff.run_quiet([ff.ffmpeg_bin(), "-hide_banner", "-v", "error"] + args
-                       + ["-map", "0:v:0", "-fps_mode", "passthrough", "-f", "framemd5", "-"])
-    if cancel is not None:
-        cancel.check()
+                       + ["-map", "0:v:0", "-fps_mode", "passthrough", "-f", "framemd5", "-"],
+                       cancel=cancel)       # Cancel and Pause reach the check too
     errors = out.stderr.strip()
     if out.returncode != 0 or errors:
         raise SmartCutError(f"the joined video doesn't decode cleanly ({errors[-200:] or 'ffmpeg failed'})")

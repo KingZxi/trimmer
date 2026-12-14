@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.4.2 (not released yet)
+
+- A 10-bit (HDR) recording compressed with 10-bit off stays 10-bit no more: it's saved as plain
+  8-bit video. Before, H.264 came out as "High 10", which browsers, Discord and most phones can't
+  play, and H.265 as Main 10.
+- Auto 2, Auto 3, auto settings and the size estimates of a trimmed clip now look at the parts
+  you keep. Before, they sampled the whole recording, so menus or loading screens you cut away
+  could decide the quality of the part you saved.
+- Trimming a part after a recording's sound has stopped crashed the job with a Python error. It
+  now says the audio stops before that part and to untick its audio tracks.
+- A GPU encoder (NVENC, Quick Sync, AMF) chosen in Settings or a preset no longer turns into
+  Software (CPU) when the settings are opened before Trimmer has finished checking the encoders;
+  it's shown as "(not found on this PC)" instead.
+- Pausing the queue (by hand or for a full screen game) also pauses the auto settings analysis and
+  size estimates, which encode samples for minutes.
+- A job added or retried just as the queue finished now runs, and the Start button no longer
+  stays greyed out after that.
+- Pressing Clear while dropped files or replays were still being read brought them back when the
+  reading finished; a slower, older read could also replace a newer list.
+- Smaller fixes: file names that Windows reserves (con, nul, com1...) are saved with a "_" in
+  front; a hand-edited or damaged settings file can't break the preset lists or the encode
+  settings; a temporary file is no longer left behind when a save is blocked; ffmpeg is stopped
+  and its partial file removed if anything goes wrong while it runs; the waveform of a recording
+  over 20 minutes uses far less memory; a queued auto settings job that was already analysed is
+  still caught as a duplicate; checking a smart cut's joins can be paused and cancelled.
+
 ## 1.4.1 (2026-12-14)
 
 - The update download window is roomier: the title isn't cut off, and the progress shows as

@@ -136,6 +136,9 @@ class AppSettings:
                 s.presets = {**s.presets, AUTO3_PRESET: default_presets()[AUTO3_PRESET]}
             s.ui["preset_auto3_added"] = True
         s.encode = EncodeSettings.from_dict(s.encode).to_dict()
+        # A preset that isn't a set of settings (hand-edited file) would crash the preset lists.
+        s.presets = {n: EncodeSettings.from_dict(v).to_dict() for n, v in s.presets.items()
+                     if isinstance(n, str) and isinstance(v, dict)}
         hidden = s.hidden_presets if isinstance(s.hidden_presets, list) else []
         s.hidden_presets = [n for n in dict.fromkeys(hidden) if isinstance(n, str) and n in s.presets]
         if s.conflict_policy not in ("ask", "rename", "overwrite", "skip"):

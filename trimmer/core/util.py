@@ -108,11 +108,16 @@ def parse_timecode(text: str) -> float:
 
 
 _ILLEGAL = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+# Device names Windows won't let a file have, even with an extension ("con.mp4", "NUL (trimmed).mkv"
+# is fine, "nul.mp4" isn't).
+_RESERVED = re.compile(r"^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(\.|$)", re.IGNORECASE)
 
 
 def sanitize_filename(name: str) -> str:
     """Make a string safe to use as a Windows file name component."""
-    cleaned = _ILLEGAL.sub("_", name).strip().rstrip(".")
+    cleaned = _ILLEGAL.sub("_", name).strip().rstrip(".").strip()
+    if _RESERVED.match(cleaned):
+        cleaned = "_" + cleaned
     return cleaned or "untitled"
 
 
@@ -139,7 +144,11 @@ def write_safely(path: Path, text: str) -> None:
             os.replace(path, bak)
         except OSError:
             pass
-    os.replace(tmp, path)
+    try:
+        os.replace(tmp, path)
+    except OSError:
+        safe_unlink(tmp)            # (a virus scanner holding the file left a stray .tmp behind)
+        raise
 
 
 def read_safely(path: Path) -> str:

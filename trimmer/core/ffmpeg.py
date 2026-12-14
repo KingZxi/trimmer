@@ -692,68 +692,83 @@ def run_ffmpeg(args: List[str], duration: float, on_progress: ProgressCallback =
 
             threading.Thread(target=reader, daemon=True).start()
 
-            state = {}
-            start = time.time()
-            last_emit = 0.0
-            while True:
-                if cancel is not None and cancel.paused:
-                    t0 = time.time()
-                    while cancel.paused:
-                        time.sleep(0.1)
-                    start += time.time() - t0       # paused time doesn't count towards the ETA
-                if cancel is not None and cancel.cancelled:
-                    _terminate(process)
-                    cancelled = True
-                    break
-                try:
-                    line = lines.get(timeout=0.15)
-                except queue.Empty:
-                    continue
-                if line is None:
-                    process.wait()
-                    break
-                line = line.strip()
-                if "=" not in line:
-                    continue
-                k, _, v = line.partition("=")
-                state[k] = v
-                if k != "progress":
-                    continue
-
-                size = None
-                if state.get("total_size", "N/A") != "N/A":
+            try:
+                state = {}
+                start = time.time()
+                last_emit = 0.0
+                while True:
+                    if cancel is not None and cancel.paused:
+                        t0 = time.time()
+                        while cancel.paused:
+                            time.sleep(0.1)
+                        start += time.time() - t0       # paused time doesn't count towards the ETA
+                    if cancel is not None and cancel.cancelled:
+                        _terminate(process)
+                        cancelled = True
+                        break
                     try:
-                        size = int(state["total_size"])
-                    except ValueError:
-                        pass
-                if size_limit is not None and size is not None and size > size_limit:
-                    too_large_at = size
-                    _terminate(process)
-                    break
+                        line = lines.get(timeout=0.15)
+                    except queue.Empty:
+                        continue
+                    if line is None:
+                        process.wait()
+                        break
+                    line = line.strip()
+                    if "=" not in line:
+                        continue
+                    k, _, v = line.partition("=")
+                    state[k] = v
+                    if k != "progress":
+                        continue
 
-                now = time.time()
-                if on_progress and (v == "end" or now - last_emit >= 0.2):
-                    last_emit = now
-                    out_t = 0.0
-                    us = state.get("out_time_us") or state.get("out_time_ms")
-                    try:
-                        out_t = max(0.0, int(us) / 1_000_000) if us not in (None, "N/A") else 0.0
-                    except ValueError:
+                    size = None
+                    if state.get("total_size", "N/A") != "N/A":
+                        try:
+                            size = int(state["total_size"])
+                        except ValueError:
+                            pass
+                    if size_limit is not None and size is not None and size > size_limit:
+                        too_large_at = size
+                        _terminate(process)
+                        break
+
+                    now = time.time()
+                    if on_progress and (v == "end" or now - last_emit >= 0.2):
+                        last_emit = now
                         out_t = 0.0
-                    frac = min(1.0, out_t / duration) if duration and duration > 0 else None
-                    if v == "end" and duration:
-                        frac = 1.0
-                    speed = None
-                    sp = state.get("speed", "").rstrip("x").strip()
+                        us = state.get("out_time_us") or state.get("out_time_ms")
+                        try:
+                            out_t = max(0.0, int(us) / 1_000_000) if us not in (None, "N/A") else 0.0
+                        except ValueError:
+                            out_t = 0.0
+                        frac = min(1.0, out_t / duration) if duration and duration > 0 else None
+                        if v == "end" and duration:
+                            frac = 1.0
+                        speed = None
+                        sp = state.get("speed", "").rstrip("x").strip()
+                        try:
+                            speed = float(sp) if sp and sp != "N/A" else None
+                        except ValueError:
+                            pass
+                        eta = None
+                        if frac and frac > 0.01:
+                            elapsed = now - start
+                            eta = elapsed / frac - elapsed
+                        on_progress(Progress(frac, out_t, size, speed, eta))
+            except BaseException:
+                # Anything unexpected while waiting (a progress callback that raised): ffmpeg must
+                # not run on unseen, still writing the output.
+                _kill(process)
+                process.wait()
+                if cancel is not None:
+                    cancel.unregister(process)
+                _forget(process)
+                if output_path is not None:
                     try:
-                        speed = float(sp) if sp and sp != "N/A" else None
-                    except ValueError:
-                        pass
-                    eta = None
-                    if frac and frac > 0.01:
-                        elapsed = now - start
-                        eta = elapsed / frac - elapsed
-                    on_progress(Progress(frac, out_t, size, speed, eta))
+                        safe_unlink(output_path)
+                    except OSError:
+                        pass            # the error that got here matters more
+                raise
         # errfile is closed from here on, so deleting files is safe on Windows.
         if cancel is not None:
             cancel.unregister(process)

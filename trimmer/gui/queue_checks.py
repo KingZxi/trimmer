@@ -67,9 +67,13 @@ def _norm(p) -> str:
 
 def job_signature(job) -> str:
     """The job as comparable text: its sources and every setting, minus the
-    fields that don't change what is made (the preview title)."""
+    fields that don't change what is made (the preview title, analysed auto settings)."""
     d = J.job_to_dict(job)
     d.pop("title_text", None)
+    if isinstance(d.get("encode"), dict):
+        # What auto settings chose for a queued job isn't a different setting: without this a
+        # job queued twice wasn't caught once the first one had been analysed.
+        d["encode"] = {k: v for k, v in d["encode"].items() if k != "chosen"}
     if "source" in d:
         d["source"] = _norm(d["source"])
     if "clip_paths" in d:
