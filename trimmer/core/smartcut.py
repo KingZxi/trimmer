@@ -290,7 +290,8 @@ def smart_render(spans: List[Span], out_path: Path, audio: AudioPlan, *, mixed_l
                     at = p.start - info.start_time      # -ss counts from the file's start
                     seek = ["-ss", f"{at - 0.0005:.6f}"] if at > 0.0005 else []
                     # The pictures as stored, not turned upright: the copied pieces aren't turned.
-                    inp = seek + (["-autorotate", "0"] if props.rotation else []) + ["-i", str(src)]
+                    # (-noautorotate works in every version; newer builds refuse "-autorotate 0".)
+                    inp = seek + (["-noautorotate"] if props.rotation else []) + ["-i", str(src)]
                 else:
                     lst = td / f"in{idx}.ffconcat"
                     lst.write_text(f"ffconcat version 1.0\n{ff.concat_file(src)}\n"
