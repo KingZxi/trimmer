@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 (not released yet)
+
+- The update download window is roomier: the title isn't cut off, and the progress shows as
+  "12.3 of 45.6 MB · 27%" under the bar instead of a percentage squeezed onto it.
+
 ## 1.4.0 (2026-12-14)
 
 - New: Settings > Features, to turn on only the parts of Trimmer you use. The Replay merge tab

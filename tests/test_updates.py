@@ -340,3 +340,21 @@ def test_installer_reopens_trimmer_once():
     iss = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
     assert "{param:RELAUNCH|0}" in iss and 'Excludes: "\\_internal\\updater"' in iss
     assert 'Tasks: updates' in iss and "Flags: exclusive unchecked" in iss
+
+
+def test_download_dialog_shows_progress_and_cancels():
+    d = GU.DownloadDialog("9.0.0")
+    cancelled = []
+    d.canceled.connect(lambda: cancelled.append(True))
+    assert not d.bar.isTextVisible()                     # no percentage drawn over the thin bar
+    d.progress(512, 0)
+    assert d.amount.text() == "0.5 MB"
+    d.progress(30 * 1024, 40 * 1024)
+    assert d.amount.text() == "30.0 of 40.0 MB  ·  75%" and d.bar.value() == 30 * 1024
+    d.b_cancel.click()
+    assert cancelled == [True]
+    d = GU.DownloadDialog("9.0.0")
+    d.canceled.connect(lambda: cancelled.append(True))
+    d.show()
+    d.finish()                                           # closing when done isn't a cancel
+    assert cancelled == [True] and not d.isVisible()

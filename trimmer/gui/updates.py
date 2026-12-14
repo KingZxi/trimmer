@@ -9,7 +9,7 @@ import time
 
 from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QMessageBox, QProgressDialog, QPushButton,
+from PySide6.QtWidgets import (QApplication, QDialog, QHBoxLayout, QMessageBox, QProgressBar, QPushButton,
                                QTextBrowser, QVBoxLayout)
 
 from .. import __version__
@@ -22,6 +22,53 @@ SETTINGS_HINT = "You can check for updates any time in Settings > Updates."
 WHAT_IS_SENT = ("Trimmer only asks GitHub for the latest release, like opening the Releases page in a browser. "
                 "Nothing about you, your clips or your settings is sent.")
 LAUNCH_DELAY_MS = 4000
+
+
+class DownloadDialog(QDialog):
+    """The update download: what's downloading, how far it is ("12.3 of 45.6 MB"), and Cancel.
+    (QProgressDialog squeezed the text and drew the percentage over a thin bar.)"""
+    canceled = Signal()
+
+    def __init__(self, version: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Installing update")
+        self.setWindowModality(Qt.WindowModal)
+        self.setMinimumWidth(380)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 16)
+        lay.setSpacing(8)
+        lay.addWidget(label(f"Downloading Trimmer {version}…", "h2"))
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setRange(0, 0)                # moving until the size is known
+        lay.addWidget(self.bar)
+        self.amount = label("Starting…", "muted")
+        lay.addWidget(self.amount)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.b_cancel = QPushButton("Cancel")
+        self.b_cancel.clicked.connect(self.reject)
+        row.addWidget(self.b_cancel)
+        lay.addLayout(row)
+        self._done = False
+
+    def progress(self, done_kb: int, total_kb: int):
+        if total_kb:
+            self.bar.setRange(0, total_kb)
+            self.bar.setValue(min(done_kb, total_kb))
+            self.amount.setText(f"{done_kb / 1024:.1f} of {total_kb / 1024:.1f} MB  ·  "
+                                f"{100 * min(done_kb, total_kb) // total_kb}%")
+        else:
+            self.amount.setText(f"{done_kb / 1024:.1f} MB")
+
+    def reject(self):                          # Cancel, Esc or the close button
+        if not self._done:
+            self.canceled.emit()
+        super().reject()
+
+    def finish(self):
+        self._done = True
+        self.close()
 
 
 class Background(QObject):
@@ -228,12 +275,9 @@ class Updater(QObject):
         folder.mkdir(exist_ok=True)
         dest = folder / name
         self._cancel = False
-        busy = QProgressDialog(f"Downloading Trimmer {U.version_text(release['tag'])}…", "Cancel", 0, 100, self.win)
-        busy.setWindowTitle("Installing update")
-        busy.setWindowModality(Qt.WindowModal)
-        busy.setMinimumDuration(0)
+        busy = DownloadDialog(U.version_text(release['tag']), self.win)
         busy.canceled.connect(lambda: setattr(self, "_cancel", True))
-        busy.setValue(0)                       # on screen straight away
+        busy.show()                            # on screen straight away
 
         def work():
             sums = folder / "SHA256SUMS.txt"
@@ -249,14 +293,12 @@ class Updater(QObject):
             return dest
 
         def step(done_kb, total_kb):
-            busy.setMaximum(total_kb)          # 0 = unknown size: a moving bar
-            if total_kb:
-                busy.setValue(min(done_kb, total_kb))
+            busy.progress(done_kb, total_kb)
 
         t = Background(work, parent=self)
         t.step.connect(step)
-        t.done.connect(lambda path: (busy.reset(), self._run_installer(path)))
-        t.failed.connect(lambda err: (busy.reset(), None if self._cancel else
+        t.done.connect(lambda path: (busy.finish(), self._run_installer(path)))
+        t.failed.connect(lambda err: (busy.finish(), None if self._cancel else
                                       QMessageBox.warning(self.win, "Update", f"The update wasn't installed: {err}")))
         self.tasks.append(t)
         t.start()
