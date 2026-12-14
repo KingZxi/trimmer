@@ -223,8 +223,12 @@ def quality_label(settings: EncodeSettings, quality: int, method: str = None) ->
 
 def video_filters(settings: EncodeSettings, info: MediaInfo) -> List[str]:
     f = []
+    if (info.width % 2 or info.height % 2) and (settings.mode != "lossless" or _is_420(info.pix_fmt)):
+        # 4:2:0 video needs an even size: an odd one (a window or region capture) made every
+        # encoder stop with "width not divisible by 2". One edge row or column goes.
+        f.append("crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0")
     if settings.max_height and info.height and info.height > settings.max_height:
-        f.append(f"scale=-2:{int(settings.max_height)}:flags=lanczos")
+        f.append(f"scale=-2:{max(2, int(settings.max_height) // 2 * 2)}:flags=lanczos")
     if settings.max_fps and info.fps and info.fps > settings.max_fps + 0.5:
         f.append(f"fps={settings.max_fps:g}")
     if settings.vibrance:
@@ -369,6 +373,10 @@ def video_codec_args(settings: EncodeSettings, info: MediaInfo, quality: Optiona
         # 10-bit turned off: H.264 "High 10", which browsers, Discord and most phones can't play.
         args += ["-pix_fmt", eight_bit_format(settings)]
     return args
+
+
+def _is_420(pix_fmt: str) -> bool:
+    return "420" in pix_fmt or pix_fmt in ("nv12", "nv21", "p010le", "p016le")
 
 
 # Pixel formats that are already plain 8-bit 4:2:0 ("" = unknown: left to the encoder).
