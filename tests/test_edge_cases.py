@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 
 import pytest
 
@@ -323,3 +324,38 @@ def test_odd_sized_capture_can_be_compressed(work):
     assert r.status == "done", logs
     info = ff.probe(next(out.glob("*.mkv")), use_cache=False)
     assert (info.width, info.height) == (320, 180)
+
+
+def test_tests_never_read_the_old_merge_settings_in_the_home_folder(work, monkeypatch):
+    """The first-run import of the old obs_merge.py settings read ~/.obs_merge_settings.json even
+    with a separate settings folder (TRIMMER_DATA_DIR, as the tests use), so a tester's own file
+    changed what the tests saw. With that folder set it's left alone."""
+    from trimmer.core import settings as st
+    old = work / "old merge settings.json"
+    old.write_text(json.dumps({"generate_clip_log": True, "extra_trim_padding": 2.5}), encoding="utf-8")
+    monkeypatch.setattr(st, "OLD_MERGE_SETTINGS", old)
+    monkeypatch.setenv("TRIMMER_DATA_DIR", str(work / "data"))
+    s = AppSettings()
+    before = (s.generate_clip_log, s.extra_trim_padding)
+    s._import_old_merge_settings()
+    assert (s.generate_clip_log, s.extra_trim_padding) == before
+    monkeypatch.delenv("TRIMMER_DATA_DIR")
+    s._import_old_merge_settings()                       # the real app still carries them over
+    assert (s.generate_clip_log, s.extra_trim_padding) == (True, 2.5)
+
+
+def test_lossless_sound_waits_for_a_piece_that_starts_after_its_first_packet(monkeypatch):
+    """Newer ffmpeg builds carry the source's AAC priming (1024 samples) onto each cut audio
+    piece, so the piece starts 21 ms after its first packet; the concat demuxer starts it at its
+    start time, and every lossless trim's sound came out 21 ms early. The lead is measured and
+    the joined sound delayed by it (on ffmpeg 6.1 the piece starts at its first packet: no change)."""
+    from types import SimpleNamespace
+
+    from trimmer.core import render
+    probe = {"packets": [{"pts_time": "0.000000"}], "format": {"start_time": "0.021333"}}
+    monkeypatch.setattr(ff, "run_quiet", lambda cmd, **k: SimpleNamespace(stdout=json.dumps(probe)))
+    assert abs(render._concat_lead(Path("piece.mka"), 0.004) - (0.004 + 0.021333)) < 1e-9
+    probe["format"]["start_time"] = "0.000000"
+    assert abs(render._concat_lead(Path("piece.mka"), 0.004) - 0.004) < 1e-9
+    monkeypatch.setattr(ff, "run_quiet", lambda cmd, **k: SimpleNamespace(stdout="not json"))
+    assert render._concat_lead(Path("piece.mka"), 0.004) == 0.004

@@ -50,6 +50,11 @@
   the key's message, and every Windows message raised an error inside it once a key was set.
 - Exact cuts of phone videos still fell back to a full re-encode with newer ffmpeg builds, which
   refuse the option Trimmer used to read the pictures unturned.
+- Lossless trims made with newer ffmpeg builds had the sound about 21 ms early: those builds
+  carry the AAC start padding onto each cut piece of sound. Trimmer now measures where the sound
+  really starts and delays it to match, so it lines up with any ffmpeg version.
+- Delete original failed on Windows ("being used by another process") when the file had just
+  been shown in the preview or a viewer, which let go of it only once Trimmer stopped waiting.
 
 ## 1.4.1 (2026-12-14)
 
