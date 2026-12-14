@@ -188,3 +188,138 @@ def test_an_analysed_job_is_still_a_duplicate():
     b = ClipJob("C:/x.mp4", compress=True, encode={**enc, "chosen": {"codec": "h265", "quality": 30}})
     assert job_signature(a) == job_signature(b)
     assert job_signature(a) != job_signature(ClipJob("C:/x.mp4", compress=True, encode={**enc, "codec": "av1"}))
+
+
+# ------------------------------------------------- awkward recordings (from the output stress test)
+
+def _frame_times(path):
+    out = ff.run_quiet([ff.ffprobe_bin(), "-v", "error", "-select_streams", "v:0", "-show_entries",
+                        "frame=best_effort_timestamp_time", "-of", "csv=p=0", str(path)])
+    return [float(x.strip(",")) for x in out.stdout.split() if x.strip(",") not in ("", "N/A")]
+
+
+def _rotation(path):
+    out = ff.run_quiet([ff.ffprobe_bin(), "-v", "error", "-select_streams", "v:0", "-show_entries",
+                        "stream_side_data=rotation", "-of", "csv=p=0", str(path)])
+    return int(float(out.stdout.split()[0].strip(","))) if out.stdout.split() else 0
+
+
+def late_track_clip(work):
+    """The sync clip, but its second track starts 0.7 s late (its beeps still match the flashes)."""
+    beep = "if(gte({t}\\,1)*lt(mod({t}-1\\,2)\\,0.05)\\,0.8*sin(2*PI*{f}*{t})\\,0.05*sin(2*PI*{b}*{t}))"
+    made = fx._made("late track.mp4",
+                    ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=60:d=14,drawbox=c=white:t=fill:"
+                                          "enable='gte(t,1)*lt(mod(t-1,2),0.0167)'",
+                     "-f", "lavfi", "-i", f"aevalsrc='{beep.format(t='t', f=1000, b=300)}':s=48000:d=14",
+                     "-itsoffset", "0.7", "-f", "lavfi",
+                     "-i", f"aevalsrc='{beep.format(t='(t+0.7)', f=500, b=200)}':s=48000:d=13.3"],
+                    ["-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                     "-g", "120", "-bf", "2", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k"])
+    return fx._copied(made, work / "late_track" / "Late track.mp4")
+
+
+def test_cut_out_parts_dont_overlap_at_the_joins(work):
+    """A lossless copy of several parts put the next part's first two or three pictures on top of
+    the previous part's last ones (same times), so players stuttered at every join."""
+    from tests.test_engine import _sync_errors
+    src = fx.sync_clip(work / "sync")
+    out = fresh(work, "out_copy_joins")
+    c, logs = ctx()
+    r = run_job(ClipJob(str(src), segments=[(2.5, 6.2), (8.3, 12.9), (15.7, 21.1)], options=opts(out)), c)
+    assert r.status == "done", logs
+    f = next(out.glob("*.mp4"))
+    times = _frame_times(f)
+    assert all(b > a for a, b in zip(times, times[1:])), [(a, b) for a, b in zip(times, times[1:]) if b <= a]
+    errs = _sync_errors(f)
+    assert len(errs) >= 12 and max(abs(e) for e in errs) < 0.012, errs
+
+
+def test_apostrophes_in_names_still_cut_exactly(work):
+    """Smart cut's lists didn't quote the file name, so "Today's best" always fell back to
+    re-encoding the whole trim."""
+    src = fx._copied(fx.sync_clip(work / "sync"), work / "it's here" / "Today's best.mp4")
+    out = fresh(work, "out_apostrophe")
+    c, logs = ctx()
+    r = run_job(ClipJob(str(src), segments=[(2.5, 6.2), (8.3, 12.9)], options=opts(out, exact_cuts=True)), c)
+    assert r.status == "done", logs
+    assert not any("instead" in line for line in logs), logs
+
+
+def test_recording_that_doesnt_start_at_zero(work):
+    """MPEG-TS recordings start at 1.4 s or so: lossless trims used the wrong times and failed."""
+    from tests.test_engine import _sync_errors
+    made = fx._made("offset.ts", ["-i", str(fx.sync_clip(work / "sync"))],
+                    ["-map", "0", "-c", "copy", "-output_ts_offset", "1.4"])
+    src = fx._copied(made, work / "ts" / "Recording.ts")
+    out = fresh(work, "out_ts_copy")
+    c, logs = ctx()
+    r = run_job(ClipJob(str(src), segments=[(4.5, 11.5)], options=opts(out)), c)
+    assert r.status == "done", logs
+    f = next(out.glob("*.mp4"))
+    assert 6.9 < ff.probe(f, use_cache=False).duration < 9.2
+    errs = _sync_errors(f)
+    assert len(errs) >= 4 and max(abs(e) for e in errs) < 0.025, errs
+
+
+def test_a_track_that_starts_late_stays_in_sync(work):
+    """Re-encoded parts and mixes moved a track that starts late (and all sound after a hole)
+    earlier than its picture: each part's audio was started at its first sample."""
+    from tests.test_engine import _sync_errors
+    src = late_track_clip(work)
+    parts = [(0.5, 3.4), (5.2, 8.1), (10.4, 12.9)]
+    for name, kw in (("compress", dict(compress=True, encode=EncodeSettings(codec="h264", quality=20,
+                                                                           preset="ultrafast").to_dict())),
+                     ("mix", dict(mix_tracks=[0, 1])),
+                     ("mix_exact", dict(mix_tracks=[0, 1], exact=True)),
+                     ("volume", dict(volumes={"1": 0.8}))):
+        out = fresh(work, f"out_late_{name}")
+        c, logs = ctx()
+        exact = kw.pop("exact", False)
+        r = run_job(ClipJob(str(src), segments=parts, options=opts(out, exact_cuts=exact), **kw), c)
+        assert r.status == "done", (name, logs)
+        errs = _sync_errors(next(out.glob("*.mp4")))
+        assert len(errs) >= 4 and max(abs(e) for e in errs) < 0.025, (name, errs)
+
+
+def test_rotated_phone_clip_cuts_exactly_and_stays_upright(work):
+    """Smart cut turned the re-encoded pieces upright but not the copied ones, so it always fell
+    back to re-encoding (and its pieces would have lost the rotation)."""
+    made = fx._made("rotated.mp4", ["-display_rotation:v:0", "90", "-i", str(fx.sync_clip(work / "sync"))],
+                    ["-map", "0", "-c", "copy"])
+    src = fx._copied(made, work / "rotated" / "Phone clip.mp4")
+    out = fresh(work, "out_rotated")
+    c, logs = ctx()
+    r = run_job(ClipJob(str(src), segments=[(2.5, 6.2)], options=opts(out, exact_cuts=True)), c)
+    assert r.status == "done", logs
+    assert not any("instead" in line for line in logs), logs
+    assert _rotation(next(out.glob("*.mp4"))) == 90
+
+
+def test_rotated_clip_with_an_old_ffmpeg_falls_back_upright(work, monkeypatch):
+    """An ffmpeg without -display_rotation can't keep a smart cut upright: it re-encodes instead
+    of failing the save."""
+    made = fx._made("rotated.mp4", ["-display_rotation:v:0", "90", "-i", str(fx.sync_clip(work / "sync"))],
+                    ["-map", "0", "-c", "copy"])
+    src = fx._copied(made, work / "rotated old" / "Phone clip.mp4")
+    out = fresh(work, "out_rotated_old")
+    monkeypatch.setattr(ff, "can_set_rotation", lambda: False)
+    c, logs = ctx()
+    r = run_job(ClipJob(str(src), segments=[(2.5, 6.2)], options=opts(out, exact_cuts=True)), c)
+    assert r.status == "done", logs
+    assert any("instead" in line for line in logs), logs
+    info = ff.probe(next(out.glob("*.mp4")), use_cache=False)
+    assert info.height > info.width or _rotation(next(out.glob("*.mp4"))) in (90, -90, 270)
+
+
+def test_odd_sized_capture_can_be_compressed(work):
+    """A 321x181 window capture couldn't be compressed: 4:2:0 needs an even size."""
+    made = fx._made("odd size.mkv", ["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=3"],
+                    ["-vf", "scale=321:181", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv444p"])
+    src = fx._copied(made, work / "odd" / "Window capture.mkv")
+    out = fresh(work, "out_odd")
+    c, logs = ctx()
+    r = run_job(ClipJob(str(src), compress=True, options=opts(out),
+                        encode=EncodeSettings(codec="h264", quality=28, preset="ultrafast").to_dict()), c)
+    assert r.status == "done", logs
+    info = ff.probe(next(out.glob("*.mkv")), use_cache=False)
+    assert (info.width, info.height) == (320, 180)

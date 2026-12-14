@@ -25,6 +25,27 @@
   and its partial file removed if anything goes wrong while it runs; the waveform of a recording
   over 20 minutes uses far less memory; a queued auto settings job that was already analysed is
   still caught as a duplicate; checking a smart cut's joins can be paused and cancelled.
+- Lossless saves of several parts (cut-outs, merges of one file's parts) no longer overlap at
+  the joins. With B-frames (NVENC and x264 recordings) the last two or three pictures before
+  each cut had the same times as the first ones after it, so players stuttered or jumped at
+  every join and ffmpeg warned about the timestamps. The next part now starts where the last
+  kept picture ends, a few hundredths of a second later.
+- A file name or folder with an apostrophe in it ("Today's best.mp4", or a Windows user name
+  like O'Brien) made exact cuts fall back to a full re-encode and could break the lossless audio
+  cut.
+- Recordings whose times don't start at 0 (MPEG-TS, some FLV) failed lossless trims or cut in
+  the wrong place.
+- An audio track that starts later than the picture (a mic that joined late) or has holes moved
+  earlier, out of sync, when it was re-encoded, joined or mixed. Every sample now keeps its own
+  time, with silence where the track had none.
+- Mixing tracks or changing their volume in a lossless or exact save now cuts the sound at the
+  exact frame instead of the nearest audio packet.
+- Phone videos filmed upright: exact cuts always fell back to a full re-encode, and their pieces
+  couldn't keep the rotation. They now cut exactly and stay upright (with ffmpeg 6.0 or newer;
+  an older ffmpeg still re-encodes them).
+- Odd-sized video (a 321x181 window capture, say) couldn't be compressed to H.264 or H.265. It's
+  now cropped by one pixel to an even size, and a maximum height is always rounded to an even
+  number.
 
 ## 1.4.1 (2026-12-14)
 
