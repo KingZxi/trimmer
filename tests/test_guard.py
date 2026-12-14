@@ -154,6 +154,42 @@ def test_hotkey_parsing():
     assert sh.to_win_hotkey("") is None
 
 
+def test_hotkey_message_is_caught_whatever_type_the_event_name_has():
+    """PySide6 6.12 on Windows couldn't compare the event type to bytes, so the filter raised on
+    every message once a key was set (the key did nothing). Run the filter with a WM_HOTKEY
+    message here, with the event name as each type PySide6 has passed."""
+    from ctypes import addressof, wintypes
+
+    from PySide6.QtCore import QByteArray
+
+    class NoCompare:                     # like the type that raised: no ==, only .data()
+        def __init__(self, b):
+            self.b = b
+
+        def __eq__(self, other):
+            raise NotImplementedError("operator not implemented")
+
+        __ne__ = __eq__
+
+        def data(self):
+            return self.b
+
+    g = sh.GlobalHotkey()
+    g._on = True                         # as after RegisterHotKey on Windows
+    hits = []
+    g.pressed.connect(lambda: hits.append(1))
+    msg = wintypes.MSG()
+    msg.message, msg.wParam = 0x0312, sh.GlobalHotkey._ID
+    for name in (b"windows_generic_MSG", QByteArray(b"windows_generic_MSG"), NoCompare(b"windows_generic_MSG")):
+        assert g.nativeEventFilter(name, addressof(msg)) == (True, 0)
+    assert len(hits) == 3
+    msg.wParam = 1                       # another program's key
+    assert g.nativeEventFilter(NoCompare(b"windows_generic_MSG"), addressof(msg)) == (False, 0)
+    assert g.nativeEventFilter(NoCompare(b"xcb_generic_event_t"), 0) == (False, 0)
+    assert g.nativeEventFilter(object(), object()) == (False, 0)          # never raises
+    assert len(hits) == 3
+
+
 def test_bare_letter_key_refused():
     h = sh.GlobalHotkey()
     assert "Ctrl" in (h.set_key("P") or "")

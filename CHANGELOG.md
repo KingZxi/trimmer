@@ -46,6 +46,10 @@
 - Odd-sized video (a 321x181 window capture, say) couldn't be compressed to H.264 or H.265. It's
   now cropped by one pixel to an even size, and a maximum height is always rounded to an even
   number.
+- The global pause key did nothing in the Windows app: with PySide6 6.12 Trimmer couldn't read
+  the key's message, and every Windows message raised an error inside it once a key was set.
+- Exact cuts of phone videos still fell back to a full re-encode with newer ffmpeg builds, which
+  refuse the option Trimmer used to read the pictures unturned.
 
 ## 1.4.1 (2026-12-14)
 

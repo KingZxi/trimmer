@@ -179,13 +179,36 @@ class GlobalHotkey(QObject, QAbstractNativeEventFilter):
         self._on = False
 
     def nativeEventFilter(self, event_type, message):
-        if self._on and event_type == b"windows_generic_MSG":
+        # Runs for every Windows message, so it must never raise. PySide6 6.12 on Windows can't
+        # compare the event type to bytes ("NotImplementedError: operator not implemented"), which
+        # raised on every message once a key was set: the key did nothing, and errors piled up.
+        if not self._on:
+            return False, 0
+        try:
+            if _as_bytes(event_type) != b"windows_generic_MSG":
+                return False, 0
             from ctypes import wintypes
             msg = wintypes.MSG.from_address(int(message))
             if msg.message == 0x0312 and msg.wParam == self._ID:      # WM_HOTKEY
                 self.pressed.emit()
                 return True, 0
+        except Exception:  # noqa: BLE001
+            pass
         return False, 0
+
+
+def _as_bytes(value) -> bytes:
+    """A native event type (QByteArray, QByteArrayView or bytes, by PySide6 version) as bytes."""
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value)
+    for get in (lambda v: v.data(), lambda v: v.toByteArray().data(), bytes):
+        try:
+            data = get(value)
+        except Exception:  # noqa: BLE001
+            continue
+        if isinstance(data, (bytes, bytearray, memoryview)):
+            return bytes(data)
+    return b""
 
 
 # --------------------------------------------------------------------------
