@@ -244,7 +244,7 @@ def test_renaming_a_preset_follows_into_clips_and_merges(monkeypatch):
 def test_preset_keys(monkeypatch):
     from PySide6.QtTest import QTest
     d = SD.SettingsDialog(AppSettings(), ["software"])
-    d.tabs.setCurrentIndex(1)
+    d.show_tab("Compression")
     d.show()
     d.activateWindow()
     QTest.qWaitForWindowActive(d)

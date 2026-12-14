@@ -6,6 +6,12 @@
   "12.3 of 45.6 MB · 27%" under the bar instead of a percentage squeezed onto it.
 - Text in number boxes (Max gap, CRF, Keyframe every, ...) starts the same distance in as in the
   drop-downs on every system; on Windows 1.4.0 it touched the left edge.
+- Settings is tidier. Each page is split into headed sections (for example Files: Saving, File
+  names, Trimming, Originals, Space saved), and boxes line up at the left edge instead of floating
+  in the middle. The App tab is now General and comes first.
+- Updates and About pages laid out again: the privacy note sits right under its box, "Last checked"
+  has room beside Check now, and About shows the icon with the credits, licence and tools in a card.
+- Replay merge settings: the audio search window and safety margin grey out while their box is off.
 
 ## 1.4.0 (2026-12-14)
 

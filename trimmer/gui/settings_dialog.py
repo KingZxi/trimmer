@@ -1,9 +1,10 @@
 """Settings dialog and the OBS tips page."""
 
 from datetime import date
+from pathlib import Path
 
 from PySide6.QtCore import QDate, Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDateEdit, QDialogButtonBox, QDoubleSpinBox, QFrame,
                                QFileDialog, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QKeySequenceEdit, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMenu, QSpinBox, QAbstractItemView,
@@ -84,9 +85,44 @@ def _form_page():
     w = QWidget()
     f = QFormLayout(w)
     f.setContentsMargins(4, 14, 4, 4)
-    f.setVerticalSpacing(10)
+    f.setVerticalSpacing(8)
     f.setHorizontalSpacing(18)
     return w, f
+
+
+def _section(f, title, note=None, first=False):
+    """A heading across the whole page that starts a group of rows, with an optional note under it."""
+    h = label(title, "h2")
+    h.setContentsMargins(0, 0 if first else 14, 0, 0)
+    f.addRow(h)
+    if note:
+        n = label(note, "muted", wrap=True)
+        n.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        f.addRow(n)
+
+
+def _sub(widget):
+    """A box that only matters when the one above it is ticked, set in a little under it."""
+    w = hbox(widget)
+    w.layout().setContentsMargins(26, 0, 0, 0)
+    return w
+
+
+def _box_with_note(f, box, text):
+    """A box across the whole page with what it means always shown right under its text."""
+    cell = QWidget()
+    col = QVBoxLayout(cell)
+    col.setContentsMargins(0, 0, 0, 0)
+    col.setSpacing(2)
+    top = hbox(box)
+    col.addWidget(top)
+    cell.reset_row = top                     # the ↺ button goes at the end of the first line
+    note = label(text, "muted", wrap=True)
+    note.setContentsMargins(26, 0, 0, 0)     # lined up under the box's text
+    note.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+    col.addWidget(note)
+    f.addRow(cell)
+    return note
 
 
 class SettingsDialog(QDialog):
@@ -104,10 +140,9 @@ class SettingsDialog(QDialog):
         tabs.setDocumentMode(True)
         tabs.tabBar().setDrawBase(False)     # no stray line above the tabs, as in the main window
         lay.addWidget(tabs)
-        pages = [(self._files(), "Files"), (self._compression(), "Compression"), (self._merge(), "Replay merge"),
-                 (self._queue(), "Queue"), (self._app(), "App"), (self._features(), "Features"),
-                 (self._updates(), "Updates"),
-                 (self._about(), "About")]
+        pages = [(self._app(), "General"), (self._files(), "Files"), (self._compression(), "Compression"),
+                 (self._merge(), "Replay merge"), (self._queue(), "Queue"), (self._features(), "Features"),
+                 (self._updates(), "Updates"), (self._about(), "About")]
         if not _defaults:
             self._add_resets([page for page, _ in pages])
         for page, title in pages:
@@ -136,20 +171,23 @@ class SettingsDialog(QDialog):
     def _queue(self):
         s = self.s
         w, f = _form_page()
-        self.warn_dup = QCheckBox("Warn when a job is already in the queue or finished")
+        _section(f, "Warn me when", first=True)
+        self.warn_dup = QCheckBox("A job is already in the queue, or already done")
         self.warn_dup.setChecked(s.warn_duplicate_jobs)
-        f.addRow("", self.warn_dup)
-        self.warn_done = QCheckBox("Warn when a file looks already trimmed, compressed or merged by Trimmer")
+        f.addRow(self.warn_dup)
+        self.warn_done = QCheckBox("A file looks already trimmed, compressed or merged by Trimmer")
         self.warn_done.setChecked(s.warn_already_processed)
-        f.addRow("", self.warn_done)
-        self.warn_sort = QCheckBox("Warn that sorting the queue changes the order jobs run in")
+        f.addRow(self.warn_done)
+        self.warn_sort = QCheckBox("Sorting the queue would change the order jobs run in")
         self.warn_sort.setChecked(s.warn_queue_sort)
-        f.addRow("", self.warn_sort)
+        f.addRow(self.warn_sort)
+
+        _section(f, "Pausing for games", None if IS_WINDOWS else "These work on Windows only.")
         self.game_pause = QCheckBox("Pause the queue while a game is full screen (or borderless), "
-                                    "and carry on when you leave it")
+                                    "and carry on after")
         self.game_pause.setChecked(s.game_pause)
         self.game_pause.setEnabled(IS_WINDOWS)
-        f.addRow("", self.game_pause)
+        f.addRow(self.game_pause)
         self.game_ignore = QLineEdit(s.game_pause_ignore or DEFAULT_IGNORE)
         self.game_ignore.setToolTip("Programs that never pause the queue when full screen, separated by commas "
                                     "(e.g. browsers and video players). Clear it to get the built-in list back.")
@@ -162,14 +200,12 @@ class SettingsDialog(QDialog):
         b_none = QPushButton("None")
         b_none.setToolTip("No global key")
         b_none.clicked.connect(self.hotkey_edit.clear)
-        f.addRow("Global key to pause / resume", hbox(self.hotkey_edit, b_none, stretch_end=False))
-        self.sounds = QCheckBox("Play a sound when the global key or a game pauses or resumes the queue")
+        f.addRow("Pause / resume key", hbox(self.hotkey_edit, b_none, stretch_end=False))
+        self.sounds = QCheckBox("Play a sound when the queue pauses or resumes this way")
         self.sounds.setChecked(s.pause_sounds)
         b_hear = QPushButton("Hear them")
         b_hear.clicked.connect(lambda: (play_chime("paused"), QTimer.singleShot(450, lambda: play_chime("resumed"))))
-        f.addRow("", hbox(self.sounds, b_hear, stretch_end=False))
-        if not IS_WINDOWS:
-            f.addRow("", label("Game detection and the global key work on Windows only.", "muted"))
+        f.addRow(hbox(self.sounds, b_hear))
         return w
 
     # ------------------------------------------------------------- updates
@@ -178,34 +214,40 @@ class SettingsDialog(QDialog):
         w, f = _form_page()
         self.has_updater = U.available()
         if not self.has_updater:
-            f.addRow("", label("Installed with local features only. This copy of Trimmer has no code that "
-                               "connects to the internet, so it never checks for updates.", wrap=True))
-            f.addRow("", label("To get update checks, run the installer again and choose \"Allow update "
-                               "checks\". To update by hand, download the new installer from GitHub.",
-                               "muted", wrap=True))
+            _section(f, "Update checks", first=True)
+            f.addRow(label("Installed with local features only. This copy of Trimmer has no code that "
+                           "connects to the internet, so it never checks for updates.", wrap=True))
+            f.addRow(label("To get update checks, run the installer again and choose \"Allow update "
+                           "checks\". To update by hand, download the new installer from GitHub.",
+                           "muted", wrap=True))
             link = label(f'<a href="{U.RELEASES_PAGE}">Open the Releases page</a>')
             link.setOpenExternalLinks(True)          # opens in your browser; Trimmer itself stays offline
-            f.addRow("", link)
+            f.addRow(link)
             return w
+        _section(f, "Update checks", first=True)
         asked_by_installer = s.update_checks == "ask" and U.install_kind() == "installed"
         self.update_on = QCheckBox("Check for updates when Trimmer opens")
         self.update_on.setChecked(s.update_checks == "on" or asked_by_installer)
         self._update_initial = self.update_on.isChecked()
-        f.addRow("", self.update_on)
-        f.addRow("", label("Trimmer only asks GitHub for the latest release, like opening the Releases page "
-                           "in a browser. Nothing about you, your clips or your settings is sent. With this "
-                           "off, Trimmer never connects to the internet.", "muted", wrap=True))
+        _box_with_note(f, self.update_on,
+                       "Trimmer only asks GitHub for the latest release, like opening the Releases page in a "
+                       "browser. Nothing about you, your clips or your settings is sent. With this off, "
+                       "Trimmer never connects to the internet.")
         self.b_check_now = QPushButton("Check now")
         updater = getattr(self.parent(), "updater", None)
         self.b_check_now.setEnabled(updater is not None)
-        self.last_check = QLabel(f"Last checked {s.last_update_check}" if s.last_update_check else "Never checked")
+        self.last_check = label(f"Last checked {s.last_update_check}" if s.last_update_check else "Never checked",
+                                "muted")
         if updater is not None:
             self.b_check_now.clicked.connect(lambda: updater.check(manual=True))
             updater.checked.connect(self.last_check.setText)
             updater.turned_off.connect(lambda: self.update_on.setChecked(False))   # Don't ask again
-        f.addRow("", hbox(self.b_check_now, self.last_check, stretch_end=True))
+        row = hbox(self.b_check_now, self.last_check)
+        row.layout().setSpacing(14)
+        row.layout().setContentsMargins(0, 10, 0, 0)
+        f.addRow(row)
         if s.skipped_version:
-            f.addRow("", label(f"Skipped version: {s.skipped_version} (Check now still shows it)", "muted"))
+            f.addRow(label(f"You skipped version {s.skipped_version}. Check now still shows it.", "muted"))
         return w
 
     # --------------------------------------------------------------- about
@@ -213,21 +255,39 @@ class SettingsDialog(QDialog):
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(4, 18, 4, 4)
-        lay.setSpacing(8)
-        lay.addWidget(label(f"{APP_NAME} {__version__}", "title"))
-        lay.addWidget(label("Trim, merge, compress and rip OBS clips.", "muted"))
-        lay.addSpacing(10)
-        made = label(f'Created by <b>{AUTHOR}</b>')
-        lay.addWidget(made)
-        link = label(f'<a href="{AUTHOR_URL}">GitHub: {AUTHOR}</a>')
+        lay.setSpacing(16)
+        icon = QLabel()
+        icon.setPixmap(QPixmap(str(Path(__file__).resolve().parent / "assets" / "trimmer.png"))
+                       .scaled(64, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        names = QVBoxLayout()
+        names.setSpacing(2)
+        names.addStretch(1)
+        names.addWidget(label(f"{APP_NAME} {__version__}", "title"))
+        names.addWidget(label("Trim, merge, compress and rip OBS clips.", "muted"))
+        names.addStretch(1)
+        head = QHBoxLayout()
+        head.setSpacing(16)
+        head.addWidget(icon)
+        head.addLayout(names, 1)
+        lay.addLayout(head)
+
+        card = QFrame()
+        card.setObjectName("card")
+        f = QFormLayout(card)
+        f.setContentsMargins(16, 14, 16, 14)
+        f.setVerticalSpacing(12)
+        f.setHorizontalSpacing(24)
+        f.setLabelAlignment(Qt.AlignLeft | Qt.AlignTop)
+        link = label(f'<b>{AUTHOR}</b> \u00b7 <a href="{AUTHOR_URL}">{AUTHOR_URL.split("//")[-1]}</a>')
         link.setOpenExternalLinks(True)          # opens in your browser; Trimmer itself stays offline
-        lay.addWidget(link)
+        f.addRow(label("Created by", "muted"), link)
+        lic = label(f"{LICENSE_NAME}: free software with no warranty. You may share and change it, as long as "
+                    "what you share stays under the same licence.", wrap=True)
+        lic.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        f.addRow(label("Licence", "muted"), lic)
+        f.addRow(label("Built with", "muted"), label("ffmpeg for the video work, Qt (PySide6) for the window"))
+        lay.addWidget(card)
         lay.addWidget(label(COPYRIGHT, "muted"))
-        lay.addWidget(label(f"Free software under the {LICENSE_NAME} licence, with no warranty. You may share "
-                            "and change it, as long as what you share stays under the same licence.",
-                            "muted", wrap=True))
-        lay.addSpacing(10)
-        lay.addWidget(label("Video work is done by ffmpeg, and the window by Qt (PySide6).", "muted", wrap=True))
         lay.addStretch(1)
         return w
 
@@ -235,6 +295,7 @@ class SettingsDialog(QDialog):
     def _files(self):
         s = self.s
         w, f = _form_page()
+        _section(f, "Saving", first=True)
         self.out = QLineEdit(s.output_dir)
         self.out.setPlaceholderText("Same folder as each original")
         b = QPushButton("Browse…")
@@ -246,93 +307,113 @@ class SettingsDialog(QDialog):
             self.conflict.addItem(text, key)
         self.conflict.setCurrentIndex(self.conflict.findData(s.conflict_policy))
         f.addRow("If a file already exists", self.conflict)
-        self.delete = QCheckBox("Tick 'Delete originals' by default")
-        self.delete.setChecked(s.delete_originals)
-        f.addRow("", self.delete)
-        self.permanent = QComboBox()
-        self.permanent.addItem("Move to the Recycle Bin (recoverable)", False)
-        self.permanent.addItem("Delete permanently", True)
-        self.permanent.setCurrentIndex(1 if s.permanent_delete else 0)
-        f.addRow("Deleting originals", self.permanent)
-        self.count_kept = QCheckBox("Count space saved even when originals are kept (I delete them myself later)")
-        self.count_kept.setChecked(s.count_kept_savings)
-        f.addRow("", self.count_kept)
-        self.savings_info = label(savings.summary_text(), "muted")
-        b_edit = QPushButton("Edit…")
-        b_edit.setToolTip("Set the space saved figures yourself")
-        b_edit.clicked.connect(lambda: self._edit_savings())
-        b_reset = QPushButton("Reset")
-        b_reset.clicked.connect(lambda: self._reset_savings())
-        f.addRow("Space saved", hbox(self.savings_info, "stretch", b_edit, b_reset, stretch_end=False))
-        self.suffix = QLineEdit(s.name_suffix)
-        self.suffix.setPlaceholderText("e.g. _edit")
-        f.addRow("Add to output names", self.suffix)
-        self.tags = QCheckBox("Add what was done to names, e.g. (trimmed), (no audio)")
-        self.tags.setChecked(s.add_operation_tags)
-        f.addRow("", self.tags)
-        self.trim_range = QCheckBox("Include the kept times, e.g. (trimmed 1m05s-1m32s)")
-        self.trim_range.setChecked(s.add_trim_range)
-        self.trim_range.setEnabled(s.add_operation_tags)
-        self.tags.toggled.connect(self.trim_range.setEnabled)
-        f.addRow("", self.trim_range)
-        self.prefill = QCheckBox("When renaming, start with the original name so you can add to it")
-        self.prefill.setChecked(s.prefill_names)
-        f.addRow("", self.prefill)
-        self.qlabel = QCheckBox("Add compression details to compressed file names, e.g. (LOSSY), (CQ28, H265 NVENC)")
-        self.qlabel.setChecked(s.add_quality_label)
-        f.addRow("", self.qlabel)
         self.container = QComboBox()
         for text, key in (("Same as the original (MP4/MKV/MOV, others become MP4)", "same"),
                            ("Always MP4", ".mp4"), ("Always MKV", ".mkv")):
             self.container.addItem(text, key)
         self.container.setCurrentIndex(max(0, self.container.findData(s.container)))
         f.addRow("File type", self.container)
-        self.exact = QCheckBox("Frame-exact trims by default (instead of starting on the keyframe before)")
-        self.exact.setChecked(s.exact_cuts)
-        f.addRow("", self.exact)
-        self.smart = QCheckBox("Smart cut: re-encode only the second or two at each cut, copy the rest")
-        self.smart.setToolTip("Frame-exact trims keep the original quality and save almost instantly.\n"
-                              "Works for H.264 and H.265 clips. Every join is checked against the\n"
-                              "original; if it doesn't match, the whole trim is re-encoded instead.")
-        self.smart.setChecked(s.smart_cut)
-        f.addRow("", self.smart)
         self.rip = QComboBox()
         for k, text in AUDIO_RIP_FORMATS.items():
             self.rip.addItem(text, k)
         self.rip.setCurrentIndex(max(0, self.rip.findData(s.rip_format)))
         f.addRow("Ripped audio format", self.rip)
+
+        _section(f, "File names")
+        self.suffix = QLineEdit(s.name_suffix)
+        self.suffix.setPlaceholderText("e.g. _edit")
+        f.addRow("Add to every name", self.suffix)
+        self.tags = QCheckBox("Add what was done, e.g. (trimmed), (no audio)")
+        self.tags.setChecked(s.add_operation_tags)
+        f.addRow(self.tags)
+        self.trim_range = QCheckBox("Include the kept times, e.g. (trimmed 1m05s-1m32s)")
+        self.trim_range.setChecked(s.add_trim_range)
+        self.trim_range.setEnabled(s.add_operation_tags)
+        self.tags.toggled.connect(self.trim_range.setEnabled)
+        f.addRow(_sub(self.trim_range))
+        self.qlabel = QCheckBox("Add compression details, e.g. (LOSSY), (CQ28, H265 NVENC)")
+        self.qlabel.setChecked(s.add_quality_label)
+        f.addRow(self.qlabel)
+        self.prefill = QCheckBox("When renaming, start with the original name so you can add to it")
+        self.prefill.setChecked(s.prefill_names)
+        f.addRow(self.prefill)
+
+        _section(f, "Trimming")
+        self.exact = QCheckBox("Frame-exact trims by default (instead of starting on the keyframe before)")
+        self.exact.setChecked(s.exact_cuts)
+        f.addRow(self.exact)
+        self.smart = QCheckBox("Smart cut: re-encode only the second or two at each cut, copy the rest")
+        self.smart.setToolTip("Frame-exact trims keep the original quality and save almost instantly.\n"
+                              "Works for H.264 and H.265 clips. Every join is checked against the\n"
+                              "original; if it doesn't match, the whole trim is re-encoded instead.")
+        self.smart.setChecked(s.smart_cut)
+        f.addRow(self.smart)
+
+        _section(f, "Originals")
+        self.delete = QCheckBox("Tick \u201cDelete originals\u201d by default")
+        self.delete.setChecked(s.delete_originals)
+        f.addRow(self.delete)
+        self.permanent = QComboBox()
+        self.permanent.addItem("Move to the Recycle Bin (recoverable)", False)
+        self.permanent.addItem("Delete permanently", True)
+        self.permanent.setCurrentIndex(1 if s.permanent_delete else 0)
+        f.addRow("Deleting originals", self.permanent)
+
+        _section(f, "Space saved")
+        self.savings_info = label(savings.summary_text(), "muted", wrap=True)
+        b_edit = QPushButton("Edit…")
+        b_edit.setToolTip("Set the space saved figures yourself")
+        b_edit.clicked.connect(lambda: self._edit_savings())
+        b_reset = QPushButton("Reset")
+        b_reset.clicked.connect(lambda: self._reset_savings())
+        for b in (b_edit, b_reset):
+            b.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        row = hbox(self.savings_info, b_edit, b_reset, stretch_end=False)
+        row.layout().setStretch(0, 1)
+        f.addRow(row)
+        self.count_kept = QCheckBox("Count it even when originals are kept (I delete them myself later)")
+        self.count_kept.setChecked(s.count_kept_savings)
+        f.addRow(self.count_kept)
         return w
 
-    # ----------------------------------------------------------------- app
+    # ------------------------------------------------------------- general
     def _app(self):
         s = self.s
         w, f = _form_page()
+        _section(f, "Window", first=True)
         self.theme = QComboBox()
         self.theme.addItem("System (match Windows)", "system")
         self.theme.addItem("Dark", "dark")
         self.theme.addItem("Light", "light")
         self.theme.setCurrentIndex(max(0, self.theme.findData(s.theme)))
         f.addRow("Theme", self.theme)
-        self.peek = QCheckBox("Show waveform and thumbnails on the timeline")
-        self.peek.setChecked(s.show_peek)
-        f.addRow("", self.peek)
         self.on_close = QComboBox()
         for text, key in (("Ask me", "ask"), ("Save it and restore it next time", "save"),
                           ("Close without saving", "discard")):
             self.on_close.addItem(text, key)
         self.on_close.setCurrentIndex(max(0, self.on_close.findData(s.on_close)))
-        f.addRow("On close", self.on_close)
+        self.on_close.setToolTip("What happens to the open clips and the queue when you close Trimmer")
+        f.addRow("Open work on close", self.on_close)
+        self.peek = QCheckBox("Show waveform and thumbnails on the timeline")
+        self.peek.setChecked(s.show_peek)
+        f.addRow(self.peek)
+
+        _section(f, "ffmpeg")
         self.ffdir = QLineEdit(s.ffmpeg_dir)
         self.ffdir.setPlaceholderText("Use ffmpeg from PATH")
         b2 = QPushButton("Browse…")
         b2.clicked.connect(lambda: self._pick(self.ffdir))
-        f.addRow("ffmpeg folder", hbox(self.ffdir, b2, stretch_end=False))
-        ver = QLabel(ff.ffmpeg_version())
-        ver.setWordWrap(True)
-        f.addRow("ffmpeg found", ver)
+        f.addRow("Folder", hbox(self.ffdir, b2, stretch_end=False))
+        ver = label(ff.ffmpeg_version(), "muted", wrap=True)
+        ver.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        f.addRow("Found", ver)
         hw = [k for k in self.encoders if k != "software"]
-        f.addRow("GPU encoders", QLabel(", ".join(hw) if hw else "none detected (software encoding only)"))
-        f.addRow("Settings and logs", QLabel(str(app_data_dir())))
+        f.addRow("GPU encoders", label(", ".join(hw) if hw else "none detected (software encoding only)", "muted"))
+
+        _section(f, "Settings and logs")
+        where = label(str(app_data_dir()), "muted", wrap=True)
+        where.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        f.addRow("Stored in", where)
         self.auto_logs = QCheckBox("Delete logs and crash reports older than")
         self.auto_logs.setChecked(s.auto_delete_logs)
         self.auto_logs.setToolTip("Checked when Trimmer starts. Untick to keep every log.")
@@ -341,10 +422,12 @@ class SettingsDialog(QDialog):
         self.keep_logs.setSuffix(" days")
         self.keep_logs.setValue(min(3650, max(1, int(s.keep_logs_days))))
         self.keep_logs.setEnabled(s.auto_delete_logs)
+        self.keep_logs.setMinimumWidth(110)
         self.auto_logs.toggled.connect(self.keep_logs.setEnabled)
+        f.addRow(hbox(self.auto_logs, self.keep_logs))
         self.b_clear_logs = QPushButton("Delete all logs now")
         self.b_clear_logs.clicked.connect(self._clear_logs)
-        f.addRow("Logs", hbox(self.auto_logs, self.keep_logs, self.b_clear_logs, stretch_end=False))
+        f.addRow(hbox(self.b_clear_logs))
         return w
 
     def _features(self):
@@ -443,8 +526,9 @@ class SettingsDialog(QDialog):
                     # and the row stays in the form itself so wrapped text gets the right height.
                     top.layout().addWidget(b)
                 else:
+                    role = form.getWidgetPosition(field)[1]   # a whole-width row stays whole-width
                     form.removeWidget(field)
-                    form.setWidget(row, QFormLayout.FieldRole, hbox(field, b, stretch_end=False))
+                    form.setWidget(row, role, hbox(field, b, stretch_end=False))
                     field.setSizePolicy(QSizePolicy.Expanding, field.sizePolicy().verticalPolicy())
 
                 def refresh(_=None, b=b, keys=keys):
@@ -739,62 +823,63 @@ class SettingsDialog(QDialog):
     def _merge(self):
         s = self.s
         w, f = _form_page()
+        _section(f, "Sessions", first=True)
         self.packets = QCheckBox("Match clips frame by frame (exact, lossless) when they share footage")
         self.packets.setChecked(bool(s.ui.get("packet_matching", True)))
-        f.addRow("", self.packets)
+        f.addRow(self.packets)
         self.gap = QDoubleSpinBox()
         self.gap.setRange(0, 600)
         self.gap.setSuffix(" s")
         self.gap.setValue(s.max_gap)
         self.gap.setToolTip("A clip that starts more than this after the previous one ends starts a new session.")
         f.addRow("Max gap within a session", self.gap)
-        fb = QGroupBox("Only used when clips can't be matched exactly")
-        fbl = QVBoxLayout(fb)
-        fbl.addWidget(label("Clips from the same OBS session are normally joined frame by frame, "
-                            "so these rarely apply.", "muted", wrap=True))
-        gf = QFormLayout()
-        gf.setVerticalSpacing(10)
-        gf.setHorizontalSpacing(18)
-        fbl.addLayout(gf)
-        self.align = QCheckBox("Check and correct overlaps using the audio")
-        self.align.setChecked(s.audio_align)
-        gf.addRow("", self.align)
-        self.align_margin = QDoubleSpinBox()
-        self.align_margin.setRange(0.5, 30)
-        self.align_margin.setSuffix(" s")
-        self.align_margin.setValue(s.align_margin)
-        gf.addRow("Audio search window (±)", self.align_margin)
-        self.margin_on = QCheckBox("Safety margin: repeat a moment rather than risk losing one")
-        self.margin_on.setChecked(s.safety_margin_enabled)
-        gf.addRow("", self.margin_on)
-        self.margin = QDoubleSpinBox()
-        self.margin.setRange(0, 5)
-        self.margin.setSingleStep(0.05)
-        self.margin.setSuffix(" s")
-        self.margin.setValue(s.safety_margin)
-        gf.addRow("Safety margin", self.margin)
-        self.pad = QDoubleSpinBox()
-        self.pad.setRange(0, 30)
-        self.pad.setSingleStep(0.25)
-        self.pad.setSuffix(" s")
-        self.pad.setValue(s.extra_trim_padding)
-        gf.addRow("Extra trim padding", self.pad)
-        f.addRow(fb)
+        self.ts_end = QComboBox()
+        self.ts_end.addItem("When the clip starts", False)
+        self.ts_end.addItem("When the clip was saved (its end)", True)
+        self.ts_end.setCurrentIndex(1 if s.timestamp_is_end else 0)
+        f.addRow("Filename time means", self.ts_end)
+
+        _section(f, "Keyframe cuts")
         self.repeat = QDoubleSpinBox()
         self.repeat.setRange(0, 10)
         self.repeat.setSuffix(" s")
         self.repeat.setValue(s.lossless_max_repeat)
         self.repeat.setToolTip("Lossless keyframe cuts may repeat up to this much footage; beyond it the clip "
                                "is re-encoded for an exact cut. In 'Auto' merges the limit is 0.5 s.")
-        f.addRow("Max repeat for keyframe cuts", self.repeat)
+        f.addRow("Max repeat", self.repeat)
         self.seamless = QCheckBox("Tightest seams (allows dropping up to one keyframe interval)")
         self.seamless.setChecked(s.seamless)
-        f.addRow("", self.seamless)
-        self.ts_end = QComboBox()
-        self.ts_end.addItem("When the clip starts", False)
-        self.ts_end.addItem("When the clip was saved (its end)", True)
-        self.ts_end.setCurrentIndex(1 if s.timestamp_is_end else 0)
-        f.addRow("Filename time means", self.ts_end)
+        f.addRow(self.seamless)
+
+        _section(f, "When clips can't be matched exactly",
+                 "Clips from the same OBS session are normally joined frame by frame, so these rarely apply.")
+        self.align = QCheckBox("Check and correct overlaps using the audio")
+        self.align.setChecked(s.audio_align)
+        f.addRow(self.align)
+        self.align_margin = QDoubleSpinBox()
+        self.align_margin.setRange(0.5, 30)
+        self.align_margin.setSuffix(" s")
+        self.align_margin.setValue(s.align_margin)
+        self.align_margin.setEnabled(s.audio_align)
+        self.align.toggled.connect(self.align_margin.setEnabled)
+        f.addRow("Audio search window (±)", self.align_margin)
+        self.margin_on = QCheckBox("Safety margin: repeat a moment rather than risk losing one")
+        self.margin_on.setChecked(s.safety_margin_enabled)
+        f.addRow(self.margin_on)
+        self.margin = QDoubleSpinBox()
+        self.margin.setRange(0, 5)
+        self.margin.setSingleStep(0.05)
+        self.margin.setSuffix(" s")
+        self.margin.setValue(s.safety_margin)
+        self.margin.setEnabled(s.safety_margin_enabled)
+        self.margin_on.toggled.connect(self.margin.setEnabled)
+        f.addRow("Safety margin", self.margin)
+        self.pad = QDoubleSpinBox()
+        self.pad.setRange(0, 30)
+        self.pad.setSingleStep(0.25)
+        self.pad.setSuffix(" s")
+        self.pad.setValue(s.extra_trim_padding)
+        f.addRow("Extra trim padding", self.pad)
         return w
 
     # ---------------------------------------------------------------- save

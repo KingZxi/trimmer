@@ -335,3 +335,24 @@ def test_totals_and_settings_survive_a_damaged_file(tmp_path, monkeypatch):
     AppSettings.path().write_text("", encoding="utf-8")
     assert AppSettings.load().theme == "light"
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_settings_pages_in_sections():
+    from PySide6.QtWidgets import QLabel
+    from trimmer.gui.settings_dialog import SettingsDialog
+    d = SettingsDialog(AppSettings(), ["software"])
+    assert d.tabs.tabText(0) == "General"
+    page = d.tabs.widget(1).widget()                     # Files
+    heads = [lab.text() for lab in page.findChildren(QLabel) if lab.objectName() == "h2"]
+    assert heads == ["Saving", "File names", "Trimming", "Originals", "Space saved"]
+    # A box across the whole page still gets its ↺ button once it's changed.
+    d.smart.setChecked(not d.smart.isChecked())
+    assert not d.resets["smart"].isHidden()
+    d.smart.setChecked(not d.smart.isChecked())
+    assert d.resets["smart"].isHidden()
+    # Settings that only matter with a box ticked follow it.
+    d.margin_on.setChecked(False)
+    assert not d.margin.isEnabled()
+    d.align.setChecked(False)
+    assert not d.align_margin.isEnabled()
+    d.close()
