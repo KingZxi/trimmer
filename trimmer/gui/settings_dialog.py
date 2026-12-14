@@ -139,6 +139,7 @@ class SettingsDialog(QDialog):
         self.tabs = tabs
         tabs.setDocumentMode(True)
         tabs.tabBar().setDrawBase(False)     # no stray line above the tabs, as in the main window
+        tabs.setStyleSheet("QTabWidget::tab-bar { left: 0px; }")   # tab names line up with the pages below
         lay.addWidget(tabs)
         pages = [(self._app(), "General"), (self._files(), "Files"), (self._compression(), "Compression"),
                  (self._merge(), "Replay merge"), (self._queue(), "Queue"), (self._features(), "Features"),
@@ -581,7 +582,7 @@ class SettingsDialog(QDialog):
         settings across (save as preset, load into custom); the rest is on the list's right-click."""
         w = QWidget()
         lay = QHBoxLayout(w)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setContentsMargins(4, 0, 4, 0)
         lay.setSpacing(22)
 
         left = QVBoxLayout()
