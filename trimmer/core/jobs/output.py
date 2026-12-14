@@ -192,14 +192,16 @@ def _keep_smaller(ctx, rule: _SizeRule, compressed: Callable[[Optional[int]], ob
 
     compressed(limit) saves the compressed output; its _save raises _TooLarge once it passes the
     limit. plain() saves the uncompressed output instead. predict=(encode settings, quality, source,
-    info, seconds) first asks a short sample encode, so a clear case never starts the real encode."""
+    info, seconds[, kept ranges]) first asks a short sample encode, so a clear case never starts the
+    real encode."""
     if rule.plain is None:
         return compressed(None)
     if predict is not None:
-        enc, q, src, info, seconds = predict
+        enc, q, src, info, seconds = predict[:5]
+        ranges = predict[5] if len(predict) > 5 else None
         if enc.mode == "lossy" and q is not None:
             ctx.stage("Predicting output size")
-            guess = predict_size(src, info, enc, q, seconds, ctx.cancel)
+            guess = predict_size(src, info, enc, q, seconds, ctx.cancel, ranges)
             if guess > rule.plain * 1.05:
                 ctx.log(f"Predicted size {format_size(guess)} is larger than {rule.versus} "
                         f"({format_size(rule.plain)}); skipping the encode and {rule.instead}.")

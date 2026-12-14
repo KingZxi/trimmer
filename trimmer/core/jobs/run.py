@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .. import ffmpeg as ff
-from ..encode import EncodeSettings, pick_settings
+from ..encode import EncodeSettings, kept_ranges, pick_settings
 from ..ffmpeg import Cancelled, CancelToken, FFmpegError, Progress
 from .clip_job import run_clip_job
 from .merge_job import run_merge_job
@@ -31,9 +31,12 @@ def analysis_source(job) -> str:
 
 
 def analyse_job(job, cancel: CancelToken = None, log=None, on_step=None) -> dict:
-    """Run the auto settings analysis for a job; returns the `chosen` dict."""
+    """Run the auto settings analysis for a job; returns the `chosen` dict. A trimmed clip is
+    analysed on the parts it keeps."""
     src = analysis_source(job)
-    return pick_settings(Path(src), ff.probe(src), EncodeSettings.from_dict(job.encode), cancel, log, on_step)
+    info = ff.probe(src)
+    ranges = kept_ranges(job.segments, info.duration) if job.kind != "merge" else None
+    return pick_settings(Path(src), info, EncodeSettings.from_dict(job.encode), cancel, log, on_step, ranges)
 
 
 def _apply_auto_settings(job, ctx: JobContext):

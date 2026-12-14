@@ -9,7 +9,7 @@ from typing import List, Optional
 
 from .. import ffmpeg as ff
 from .. import rescue as rescue_
-from ..encode import EncodeSettings, can_copy_audio, resolve_quality
+from ..encode import EncodeSettings, can_copy_audio, kept_ranges, resolve_quality
 from ..ffmpeg import FFmpegError
 from ..render import (EPS, AudioPlan, Span, output_ext, render, rip_audio, rip_extension, snap_spans_to_keyframes,
                       verify_output)
@@ -134,10 +134,11 @@ def _write_video(job: ClipJob, ctx: JobContext, info, spans: List[Span], out_dir
     problems = enc.problems()
     if problems:
         raise FFmpegError(" ".join(problems))
+    ranges = kept_ranges(job.segments, info.duration)     # a trim is analysed on what it keeps
     if "q" not in label_cache:
         if enc.is_auto:
             ctx.stage(f"Analysing quality ({enc.quality})")
-        label_cache["q"] = resolve_quality(src, info, enc, ctx.cancel, ctx.log)
+        label_cache["q"] = resolve_quality(src, info, enc, ctx.cancel, ctx.log, ranges)
     q, method = label_cache["q"]
     if q is not None and job.compress:
         ctx.log(f"Using {'CQ' if enc.encoder != 'software' else 'CRF'} {q}"
@@ -158,7 +159,7 @@ def _write_video(job: ClipJob, ctx: JobContext, info, spans: List[Span], out_dir
 
     original_equiv = int(info.size * (kept / info.duration)) if info.duration else info.size
     rule = _SizeRule(original_equiv if job.compress and enc.keeps_original_if_larger else None)
-    return _keep_smaller(ctx, rule, compressed, plain, predict=(enc, q, src, info, kept))
+    return _keep_smaller(ctx, rule, compressed, plain, predict=(enc, q, src, info, kept, ranges))
 
 
 def _note_rip_source(res: JobResult, video: Path, info, audio: AudioPlan, name_extra: str):

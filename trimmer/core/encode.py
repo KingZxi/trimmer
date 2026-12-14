@@ -413,13 +413,50 @@ def pick_sample_windows(duration, count: int = 3, length: float = 2.5) -> List[T
             for f in [(i + 1) / (count + 1) for i in range(count)]]
 
 
+Ranges = Optional[List[Tuple[float, Optional[float]]]]
+
+
+def kept_ranges(segments, duration: float) -> Ranges:
+    """A trim's kept (start, stop) parts as the analysis samples them, or None for the whole clip."""
+    out = []
+    for a, b in segments or []:
+        a = max(0.0, float(a))
+        b = duration if b is None or (duration and b > duration) else float(b)
+        if b - a > 0.05:
+            out.append((round(a, 3), round(b, 3)))
+    if len(out) == 1 and out[0][0] < 0.05 and duration and out[0][1] > duration - 0.05:
+        return None                     # the whole clip
+    return out or None
+
+
+def sample_windows(duration: float, ranges: Ranges = None) -> List[Tuple[float, float]]:
+    """The (source time, length) windows the analysis encodes: spread over the parts a trim keeps
+    (`ranges`), not over the whole recording, so a long recording's menus or loading screens can't
+    decide the quality of the few seconds that are saved."""
+    if not ranges:
+        return pick_sample_windows(duration)
+    out = []
+    for at, length in pick_sample_windows(sum(b - a for a, b in ranges)):
+        pos = 0.0
+        for a, b in ranges:            # a window that runs past a part's end goes on in the next part
+            if length > 0.05 and at < pos + (b - a):
+                start = a + max(0.0, at - pos)
+                take = min(length, b - start)
+                if take > 0.05:
+                    out.append((start, take))
+                length -= take
+                at = pos + (b - a)
+            pos += b - a
+    return out or pick_sample_windows(duration)
+
+
 def build_reference(src: Path, duration: float, tmp: Path, cancel=None,
-                    filters: List[str] = ()) -> Tuple[Path, float]:
+                    filters: List[str] = (), ranges: Ranges = None) -> Tuple[Path, float]:
     """Join the sample windows into one lossless reference clip, with
     `filters` (the encode's own scaling / frame rate cap) applied, so trials
-    are measured at the size and rate the real encode makes.
-    Returns (path, total seconds)."""
-    windows = pick_sample_windows(duration)
+    are measured at the size and rate the real encode makes. `ranges`: only
+    sample these parts (a trim). Returns (path, total seconds)."""
+    windows = sample_windows(duration, ranges)
     args = []
     for start, length in windows:
         if start > 0:
@@ -448,13 +485,13 @@ def _codec_offset(settings: EncodeSettings) -> int:
 
 
 def estimate_crf_heuristic(src: Path, info: MediaInfo, settings: EncodeSettings,
-                           cancel: CancelToken = None) -> int:
+                           cancel: CancelToken = None, ranges: Ranges = None) -> int:
     """auto2: quick x264 sample encodes of several spots estimate complexity
     (CRF 30 bitrate, log scale) and how noise-like the detail is (CRF14 /
     CRF30 ratio). Calibrated on synthetic clips only (handoff 7.4)."""
     with tempfile.TemporaryDirectory(prefix="trimmer_auto2_") as td:
         tmp = Path(td)
-        ref, length = build_reference(src, info.duration, tmp, cancel, video_filters(settings, info))
+        ref, length = build_reference(src, info.duration, tmp, cancel, video_filters(settings, info), ranges)
         fast = ["-c:v", "libx264", "-preset", "ultrafast"]
         hi = _encode_kbps(ref, length, fast + ["-crf", "30"], tmp, "hi.mp4", cancel)
         lo = _encode_kbps(ref, length, fast + ["-crf", "14"], tmp, "lo.mp4", cancel)
@@ -474,26 +511,27 @@ def estimate_crf_heuristic(src: Path, info: MediaInfo, settings: EncodeSettings,
 _trial_kbps: Dict[tuple, float] = {}
 
 
-def _trial_key(src: Path, settings: EncodeSettings, quality: int) -> tuple:
+def _trial_key(src: Path, settings: EncodeSettings, quality: int, ranges: Ranges = None) -> tuple:
     try:
         st = Path(src).stat()
         stamp = (st.st_size, st.st_mtime)
     except OSError:
         stamp = None
-    return (str(src), stamp, json.dumps(settings.to_dict(), sort_keys=True), quality)
+    return (str(src), stamp, json.dumps(settings.to_dict(), sort_keys=True), quality,
+            tuple(ranges) if ranges else None)
 
 
 def predict_size(src: Path, info: MediaInfo, settings: EncodeSettings, quality: int,
-                 seconds: float, cancel: CancelToken = None) -> int:
+                 seconds: float, cancel: CancelToken = None, ranges: Ranges = None) -> int:
     """Estimated output bytes for `seconds` of this clip at these settings,
     from encoding the sample windows with the real encoder and preset (or
     auto3's trial at that CRF, when it already made one). Audio is estimated
     from the source's track bitrates (or the chosen AAC bitrate)."""
-    kbps = _trial_kbps.get(_trial_key(src, settings, quality))
+    kbps = _trial_kbps.get(_trial_key(src, settings, quality, ranges))
     if kbps is None:
         with tempfile.TemporaryDirectory(prefix="trimmer_predict_") as td:
             tmp = Path(td)
-            ref, length = build_reference(src, info.duration, tmp, cancel)
+            ref, length = build_reference(src, info.duration, tmp, cancel, ranges=ranges)
             vargs = video_codec_args(settings, info, quality=quality, container=".mkv")
             vf = video_filters(settings, info)
             if vf:
@@ -542,7 +580,7 @@ def auto3_search(settings: EncodeSettings) -> Tuple[int, int, int]:
 
 
 def estimate_crf_measured(src: Path, info: MediaInfo, settings: EncodeSettings,
-                          cancel: CancelToken = None, log=None) -> Tuple[int, str]:
+                          cancel: CancelToken = None, log=None, ranges: Ranges = None) -> Tuple[int, str]:
     """auto3: encode a short sample at candidate CRFs with the real encoder
     and preset, score each against a lossless reference (VMAF if available,
     else SSIM), and keep the highest CRF that meets the target.
@@ -553,7 +591,7 @@ def estimate_crf_measured(src: Path, info: MediaInfo, settings: EncodeSettings,
     lo_bound, hi_bound, steps = auto3_search(settings)
     with tempfile.TemporaryDirectory(prefix="trimmer_auto3_") as td:
         tmp = Path(td)
-        ref, length = build_reference(src, info.duration, tmp, cancel, video_filters(settings, info))
+        ref, length = build_reference(src, info.duration, tmp, cancel, video_filters(settings, info), ranges)
 
         lo, hi = lo_bound, hi_bound
         best = None
@@ -579,7 +617,7 @@ def estimate_crf_measured(src: Path, info: MediaInfo, settings: EncodeSettings,
                 target = ssim_target(settings.auto3_target)
                 score = _quality_score(ref, trial, False, tmp, cancel)
             if trial.exists():
-                _trial_kbps[_trial_key(src, settings, mid)] = trial.stat().st_size * 8 / max(length, 0.1) / 1000
+                _trial_kbps[_trial_key(src, settings, mid, ranges)] = trial.stat().st_size * 8 / max(length, 0.1) / 1000
             tried.append(mid)
             if score >= target:
                 best = mid
@@ -624,7 +662,7 @@ def _kbps_text(kbps: float) -> str:
 
 
 def pick_settings(src: Path, info: MediaInfo, settings: EncodeSettings,
-                  cancel: CancelToken = None, log=None, on_step=None) -> dict:
+                  cancel: CancelToken = None, log=None, on_step=None, ranges: Ranges = None) -> dict:
     """autoset: for H.265, AV1 and H.264 (with the chosen encoder, preset,
     10-bit and caps), find the highest CRF whose sample still meets the
     VMAF target, and keep the codec whose sample is smallest there.
@@ -633,7 +671,7 @@ def pick_settings(src: Path, info: MediaInfo, settings: EncodeSettings,
     target, met (False if no codec reached the target) and report (lines for
     the queue's details panel). `on_step(done, total)` reports progress."""
     log = log or (lambda msg: None)
-    key = _trial_key(src, replace(settings, chosen={}, method=""), "autoset")
+    key = _trial_key(src, replace(settings, chosen={}, method=""), "autoset", ranges)
     if key in _picked:
         return json.loads(json.dumps(_picked[key]))
     candidates, skipped = [], []
@@ -651,7 +689,7 @@ def pick_settings(src: Path, info: MediaInfo, settings: EncodeSettings,
     steps = 5
     with tempfile.TemporaryDirectory(prefix="trimmer_autoset_") as td:
         tmp = Path(td)
-        ref, length = build_reference(src, info.duration, tmp, cancel, video_filters(settings, info))
+        ref, length = build_reference(src, info.duration, tmp, cancel, video_filters(settings, info), ranges)
         for _attempt in range(2):              # a second go only if VMAF breaks partway
             target = goal if use_vmaf else ssim_target(goal)
             results = []
@@ -705,7 +743,7 @@ def pick_settings(src: Path, info: MediaInfo, settings: EncodeSettings,
     for r in results:
         # So predicting the size of the picked settings costs nothing.
         applied = replace(r["settings"], quality=r["quality"], method="autoset")
-        _trial_kbps[_trial_key(src, applied, r["quality"])] = r["kbps"]
+        _trial_kbps[_trial_key(src, applied, r["quality"], ranges)] = r["kbps"]
     ten = best["settings"].uses_ten_bit
     name = CODECS[best["codec"]] + (" 10-bit" if ten else "")
     word = "CRF" if settings.encoder == "software" else "CQ"
@@ -731,14 +769,15 @@ def pick_settings(src: Path, info: MediaInfo, settings: EncodeSettings,
 
 
 def resolve_quality(src: Path, info: MediaInfo, settings: EncodeSettings,
-                    cancel: CancelToken = None, log=None) -> Tuple[Optional[int], Optional[str]]:
-    """Return (quality, method_tag). Fixed CRF -> (n, None); auto -> analysed."""
+                    cancel: CancelToken = None, log=None, ranges: Ranges = None) -> Tuple[Optional[int], Optional[str]]:
+    """Return (quality, method_tag). Fixed CRF -> (n, None); auto -> analysed (only the kept
+    `ranges` of a trim)."""
     if settings.mode != "lossy":
         return None, None
     if settings.quality == "auto2":
-        return estimate_crf_heuristic(src, info, settings, cancel), "auto2"
+        return estimate_crf_heuristic(src, info, settings, cancel, ranges), "auto2"
     if settings.quality == "auto3":
-        crf, _metric = estimate_crf_measured(src, info, settings, cancel, log)
+        crf, _metric = estimate_crf_measured(src, info, settings, cancel, log, ranges)
         # A target other than the default goes in the name: "CRF21 auto3-95".
         return crf, "auto3" if settings.auto3_target == 93.0 else f"auto3-{settings.auto3_target:g}"
     if settings.is_autoset:

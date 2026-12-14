@@ -7,12 +7,13 @@ from typing import Optional, Tuple
 
 from . import ffmpeg as ff
 from . import jobs as J
-from .encode import EncodeSettings, pick_settings, predict_size, resolve_quality
+from .encode import EncodeSettings, kept_ranges, pick_settings, predict_size, resolve_quality
 from .ffmpeg import CancelToken, MediaInfo
 
 
 def estimate_size(src: Path, info: MediaInfo, kept: float, enc: Optional[EncodeSettings], *,
-                  quick: bool = False, analyse: bool = False, cancel: CancelToken = None) -> Optional[int]:
+                  quick: bool = False, analyse: bool = False, cancel: CancelToken = None,
+                  segments=None) -> Optional[int]:
     """About how big a video of `kept` seconds of `src` comes out; enc None is a plain copy.
 
     None when that can't be told in advance: a lossless encode (it depends too much on the
@@ -23,8 +24,9 @@ def estimate_size(src: Path, info: MediaInfo, kept: float, enc: Optional[EncodeS
     plain = int(info.size * kept / info.duration) if info.duration else info.size
     if enc is None:
         return plain
+    ranges = kept_ranges(segments, info.duration)      # a trim is sampled where it keeps footage
     if analyse and enc.needs_analysis:
-        enc = replace(enc, chosen=pick_settings(src, info, enc, cancel))
+        enc = replace(enc, chosen=pick_settings(src, info, enc, cancel, ranges=ranges))
     enc = enc.applied()
     if enc.is_autoset:
         return None
@@ -34,8 +36,8 @@ def estimate_size(src: Path, info: MediaInfo, kept: float, enc: Optional[EncodeS
         est = None
     else:
         probe = replace(enc, quality="auto2") if quick and enc.quality == "auto3" else enc
-        q, _ = resolve_quality(src, info, probe, cancel)
-        est = predict_size(src, info, enc, q, kept, cancel)
+        q, _ = resolve_quality(src, info, probe, cancel, ranges=ranges)
+        est = predict_size(src, info, enc, q, kept, cancel, ranges)
     if enc.keeps_original_if_larger:
         est = plain if est is None else min(est, plain)
     return est
@@ -64,7 +66,8 @@ def estimate_job(job) -> Tuple[Optional[int], Optional[int]]:
     if not job.make_video:
         return None, info.size
     enc = EncodeSettings.from_dict(job.encode) if job.compress else None
-    return estimate_size(src, info, kept_seconds(job, info.duration or 0), enc, quick=True), info.size
+    return (estimate_size(src, info, kept_seconds(job, info.duration or 0), enc, quick=True,
+                          segments=job.segments), info.size)
 
 
 def prepare_job(job, cancel: CancelToken = None, on_step=None):

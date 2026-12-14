@@ -1061,12 +1061,12 @@ class ClipsTab(OwnOptions, QWidget):
         for e in entries:
             st = self._eff(e)
             plans.append((e, self._kept(e), self.encode_settings(st["preset"]) if st["save_video"] and st["compress"]
-                          else None))
+                          else None, list(e.segments)))
 
         def work():
             total_in = total_out = unknown = 0
-            for e, kept, enc in plans:
-                est = estimate_size(e.path, e.info, kept, enc, analyse=True)
+            for e, kept, enc, segments in plans:
+                est = estimate_size(e.path, e.info, kept, enc, analyse=True, segments=segments)
                 if est is None:
                     unknown += 1
                     continue
