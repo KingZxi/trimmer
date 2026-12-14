@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.1 (not released yet)
+## 1.4.1 (2026-12-14)
 
 - The update download window is roomier: the title isn't cut off, and the progress shows as
   "12.3 of 45.6 MB · 27%" under the bar instead of a percentage squeezed onto it.
