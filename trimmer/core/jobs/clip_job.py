@@ -11,8 +11,8 @@ from .. import ffmpeg as ff
 from .. import rescue as rescue_
 from ..encode import EncodeSettings, can_copy_audio, kept_ranges, resolve_quality
 from ..ffmpeg import FFmpegError
-from ..render import (EPS, AudioPlan, Span, output_ext, render, rip_audio, rip_extension, snap_spans_to_keyframes,
-                      verify_output)
+from ..render import (EPS, AudioPlan, Span, mark_picture_ends, output_ext, render, rip_audio, rip_extension,
+                      snap_spans_to_keyframes, verify_output)
 from ..smartcut import SmartCutError, smart_render
 from ..tag import build_tag, describe_encode
 from ..util import VIDEO_EXTENSIONS, format_hms, format_hms_ms, safe_unlink, sanitize_filename
@@ -204,6 +204,7 @@ def _snap(ctx, spans: List[Span]):
     Mutates spans, so the caller sees where the video really starts."""
     for note in snap_spans_to_keyframes(spans):
         ctx.log(note)
+    mark_picture_ends(spans)
 
 
 def _write_copy(job: ClipJob, ctx, info, spans: List[Span], final: Path, audio: AudioPlan,
@@ -224,7 +225,8 @@ def _write_copy(job: ClipJob, ctx, info, spans: List[Span], final: Path, audio: 
 
     def starts_right(part):
         """A single cut part: the copy must start and end where it should."""
-        return check_copy_trim(src, part, spans[0].start, spans[0].end)
+        st = info.start_time            # the check compares the file's own packet times
+        return check_copy_trim(src, part, spans[0].start + st, None if spans[0].end is None else spans[0].end + st)
 
     return _save(ctx, final, write, expected=sum(s.length for s in spans),
                  n_audio=_n_out_audio(audio, len(info.audio)), date_source=src,

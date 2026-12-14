@@ -327,8 +327,7 @@ def join_by_packets(clips, fps: float = 60.0, window_s: float = 30.0,
 def _concat_list(pieces: List[Piece], kind: str) -> str:
     lines = ["ffconcat version 1.0"]
     for p in pieces:
-        path = Path(p.clip.path).resolve().as_posix().replace("'", "'\\''")
-        lines.append(f"file '{path}'")
+        lines.append(ff.concat_file(p.clip.path))
         stop = p.stop if kind == "video" else p.audio_stop
         pl = p.video if kind == "video" else p.audio
         if stop is not None and pl is not None and stop < len(pl):

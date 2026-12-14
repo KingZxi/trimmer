@@ -43,6 +43,7 @@ class Span:
     info: MediaInfo
     start: float = 0.0
     end: Optional[float] = None       # None = to the end of the file
+    shown_end: Optional[float] = None  # stream copy: where the kept pictures really stop (mark_picture_ends)
 
     def __post_init__(self):
         self.path = Path(self.path).resolve()
@@ -59,6 +60,8 @@ class Span:
 
     @property
     def stop(self) -> float:
+        if self.shown_end is not None:
+            return self.shown_end
         return self.info.duration if self.end is None else min(self.end, self.info.duration)
 
     @property
@@ -120,12 +123,15 @@ def _track_meta_args(info: MediaInfo, out_tracks: List[Optional[int]], mixed_lab
 def _ffconcat(spans: List[Span], tmpdir: Path, with_outpoint: bool = True) -> Path:
     lines = ["ffconcat version 1.0"]
     for s in spans:
-        p = Path(s.path).resolve().as_posix().replace("'", "'\\''")
-        lines.append(f"file '{p}'")
+        st = s.info.start_time         # in- and outpoints are the file's own times, not from 0
+        lines.append(ff.concat_file(s.path))
         if s.cuts_start:
-            lines.append(f"inpoint {s.start:.6f}")
+            lines.append(f"inpoint {s.start + st:.6f}")
         if with_outpoint and s.cuts_end:
-            lines.append(f"outpoint {s.end:.6f}")
+            lines.append(f"outpoint {s.end + st:.6f}")
+            if s.shown_end is not None:
+                # The next part starts after this one's last picture, not on top of it.
+                lines.append(f"duration {s.shown_end - (s.start if s.cuts_start else 0.0):.6f}")
     path = tmpdir / "list.ffconcat"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -212,7 +218,7 @@ def cut_audio_copy(ranges: List[tuple], tmpdir: Path, cancel: CancelToken = None
         r = ff.run_ffmpeg(args + ["-y", str(piece)], 0, None, cancel, output_path=piece)
         if not r.ok:
             raise ff.failure("Cutting the audio failed", r)
-        lines.append(f"file '{piece.resolve().as_posix()}'")
+        lines.append(ff.concat_file(piece))
     path = tmpdir / "audio.ffconcat"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -233,14 +239,30 @@ def snap_spans_to_keyframes(spans: List[Span], never_lose: bool = True) -> List[
     for s in spans:
         if not s.cuts_start:
             continue
-        kf = ff.keyframe_at_or_before(s.path, s.start)
-        if kf is None:
-            kf = 0.0
+        st = s.info.start_time        # keyframe times are the file's own, spans count from its start
+        kf = ff.keyframe_at_or_before(s.path, s.start + st)
+        kf = 0.0 if kf is None else max(0.0, kf - st)
         if s.start - kf > 0.01:
             notes.append(f"{s.path.name}: start moved back {s.start - kf:.2f}s to a keyframe "
                          f"({s.start:.2f}s -> {kf:.2f}s) so nothing is lost")
         s.start = kf
     return notes
+
+
+def mark_picture_ends(spans: List[Span]) -> None:
+    """For a stream copy of several parts: set shown_end on each part followed by another.
+
+    A copy can only stop a part between packets in decoding order, and with B-frames the last
+    packets before the cut show two or three pictures past it. The next part was placed at the cut,
+    so at every join those pictures and the next part's first ones had the same times: players
+    stuttered or showed them out of order. Now the next part, and the sound, start where this
+    part's last picture really ends (a few hundredths of a second later)."""
+    for s in spans[:-1]:
+        if s.cuts_end:
+            st = s.info.start_time
+            end = ff.copy_picture_end(s.path, s.start + st if s.cuts_start else None, s.end + st, st)
+            if end is not None and end - st > s.end + EPS:
+                s.shown_end = end - st
 
 
 def render(spans: List[Span], out_path: Path, *, encode: Optional[EncodeSettings], quality: Optional[int],
@@ -307,6 +329,13 @@ def _drop_preroll(span: Span) -> List[str]:
     return ["-ss", "0", "-copypriorss", "0"] if span.cuts_start else []
 
 
+# Puts each sample at its own time: silence where a track starts late or has a hole, and what comes
+# before 0 (encoder priming) dropped. Joining with asetpts=PTS-STARTPTS (or mixing, which goes by
+# sample counts) moved a track that starts late, and everything after a hole, earlier than its
+# picture. Holes and offsets under 10 ms are left alone.
+ALIGN_AUDIO = "aresample=async=1:min_hard_comp=0.01:first_pts=0"
+
+
 def audio_mix_graph(audio: AudioPlan, selected: List[int], labels: Dict[int, str]):
     """The volume changes and the mix for the selected tracks, as filter graph parts.
 
@@ -343,6 +372,40 @@ def audio_mix_graph(audio: AudioPlan, selected: List[int], labels: Dict[int, str
         outs.append(labels[t])
         out_tracks.append(t)
     return parts, outs, out_tracks
+
+
+def exact_audio(ranges: List[tuple], first_input: int, selected: List[int], copyts: bool = False):
+    """Audio for a stream copy or smart cut that changes the sound anyway (a mix or a volume
+    change): each part (file, start, stop) in seconds from the file's start (stop None = to its
+    end) is decoded from exactly its picture's times, every sample put at its own time
+    (ALIGN_AUDIO, so a track that starts late keeps its delay), padded to the part's length and
+    joined. Copied packets could only be cut to within half a packet, and a mix of them went by
+    sample counts, which moved a late track earlier. `copyts`: the command keeps the files' own
+    times. Returns (input args, graph parts, {track: label})."""
+    args, parts, labels = [], [], {}
+    for path, start, stop in ranges:
+        if start > EPS:
+            args += ["-ss", f"{start:.6f}"]
+        if stop is not None:
+            args += ["-t", f"{stop - start + 1:.6f}"]   # only a read limit: ffmpeg counts it from each
+        args += ["-i", str(path)]                      # track's own first sample (atrim cuts below)
+    for t in selected:
+        ins = []
+        for i, (path, start, stop) in enumerate(ranges):
+            chain = ALIGN_AUDIO
+            if copyts:
+                at = (start if start > EPS else 0.0) + ff.probe(path).start_time
+                chain = f"asetpts=PTS-{at:.6f}/TB," + chain
+            if stop is not None:
+                chain += f",atrim=end={stop - start:.6f},apad=whole_dur={stop - start:.6f}"
+            parts.append(f"[{first_input + i}:a:{t}]{chain}[e{i}t{t}]")
+            ins.append(f"[e{i}t{t}]")
+        if len(ins) > 1:
+            parts.append(f"{''.join(ins)}concat=n={len(ins)}:v=0:a=1[j{t}]")
+            labels[t] = f"[j{t}]"
+        else:
+            labels[t] = ins[0]
+    return args, parts, labels
 
 
 def _maps(labels: List[str]) -> List[str]:
@@ -384,7 +447,10 @@ def _join_graph(spans: List[Span], selected: List[int], video: bool) -> List[str
             parts.append(f"[{i}:v:0]{chain}[v{i}]")
         for t in selected:
             if t < len(s.info.audio):
-                parts.append(f"[{i}:a:{t}]asetpts=PTS-STARTPTS,{fmt}[a{i}t{t}]")
+                # (-t counts from each track's own first sample, so a late track ran on past the
+                # part's end and pushed the next part later: cut it at the part's end.)
+                end = f",atrim=end={s.length:.6f}" if s.cuts_end else ""
+                parts.append(f"[{i}:a:{t}]{ALIGN_AUDIO}{end},{fmt}[a{i}t{t}]")
             else:
                 parts.append(f"anullsrc=r=48000:cl=stereo,atrim=duration={s.length:.3f},{fmt}[a{i}t{t}]")
     n = len(spans)
@@ -477,17 +543,31 @@ def _render_copy(spans, out_path, audio: AudioPlan, include_video, mixed_label, 
             # span: an input -ss can land a whole keyframe interval early (in
             # MKV with B-frames ffmpeg seeks ~0.13 s before the time given).
             args = ["-f", "concat", "-safe", "0", "-i", str(_ffconcat(spans, Path(td)))]
-            if selected:
+            if selected and not audio.needs_filter:
                 # The concat demuxer also passes the audio from before each
                 # in-point, so the sound fell further behind at every join; each
                 # part's audio is cut separately instead. -copyts keeps that
                 # unused early audio from shifting the picture.
-                alist = cut_audio_copy([(s.path, s.start, s.end) for s in spans], Path(td), cancel)
+                # (cut_audio_copy takes the file's own times, which needn't start at 0.)
+                st = [s.info.start_time for s in spans]
+                alist = cut_audio_copy([(s.path, s.start + t, s.stop + t if s.cuts_end else None)
+                                        for s, t in zip(spans, st)], Path(td), cancel)
                 args = ["-copyts"] + args + ["-f", "concat", "-safe", "0", "-i", str(alist)]
 
         maps = ["-map", "0:v:0"] if video else []
-        a_in = 1 if (len(spans) > 1 or spans[0].cuts_start) and selected else 0
-        parts, amaps, out_tracks, acodec = copy_audio_maps(first, audio, selected, container, input_index=a_in)
+        if selected and audio.needs_filter:
+            # Re-encoded anyway: cut exactly instead of by whole packets.
+            concat = len(spans) > 1 or spans[0].cuts_start
+            if concat:
+                args = ["-copyts"] + args
+            a_args, aparts, alabels = exact_audio([(s.path, s.start, s.stop if s.cuts_end else None) for s in spans],
+                                                  1, selected, copyts=concat)
+            mparts, mlabels, out_tracks = audio_mix_graph(audio, selected, alabels)
+            args += a_args
+            parts, amaps, acodec = aparts + mparts, _maps(mlabels), ["-c:a", "aac", "-b:a", "192k"]
+        else:
+            a_in = 1 if (len(spans) > 1 or spans[0].cuts_start) and selected else 0
+            parts, amaps, out_tracks, acodec = copy_audio_maps(first, audio, selected, container, input_index=a_in)
         if parts:
             args += ["-filter_complex", ";".join(parts)]
         maps += amaps

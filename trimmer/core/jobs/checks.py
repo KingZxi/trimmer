@@ -15,6 +15,8 @@ from ..util import format_hms_ms, safe_unlink
 def check_copy_trim(source: Path, out: Path, want_start: float, want_end: float) -> Optional[str]:
     """For a stream-copied single-span trim: the output's packets must be an
     unbroken run of the source's packets covering [want_start, want_end]."""
+    if Path(source).suffix.lower() in (".ts", ".m2ts", ".mts"):
+        return None   # MPEG-TS stores the picture data differently from MP4/MKV: no byte match possible
     src = pk.read_packets(source, "video")
     got = pk.read_packets(out, "video")
     if not src.hashes or not got.hashes:

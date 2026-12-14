@@ -237,6 +237,13 @@ def _run(cmd, text: bool, cwd=None, timeout=None, cancel: "CancelToken" = None) 
     return subprocess.CompletedProcess(cmd, process.returncode, out, err)
 
 
+def concat_file(path) -> str:
+    """The ffconcat line naming `path`, quoted so that any name works. An apostrophe ends a quoted
+    name, so "Today's best.mp4" (or a Windows user name like O'Brien in the temp folder) has to
+    be written as '...Today'\\''s best.mp4'."""
+    return "file '" + Path(path).resolve().as_posix().replace("'", "'\\''") + "'"
+
+
 def run_quiet(cmd, cwd=None, timeout=None, cancel: "CancelToken" = None) -> subprocess.CompletedProcess:
     """subprocess.run with captured text output and no console window."""
     return _run(cmd, True, cwd=cwd, timeout=timeout, cancel=cancel)
@@ -505,6 +512,49 @@ def keyframe_times(path, around: float = None, window: float = 15.0) -> List[flo
     return sorted(times)
 
 
+def copy_picture_end(path, inpoint: Optional[float], outpoint: float, start_time: float = 0.0) -> Optional[float]:
+    """Where the pictures a stream copy keeps really stop when the concat demuxer cuts `path` from
+    `inpoint` (None: from the file's start, `start_time`) to `outpoint`, in the file's own times
+    (None if unknown). The demuxer stops at the first packet decoded at or after the outpoint, and
+    with B-frames the packets decoded before it show up to a few pictures past it. Read through
+    the demuxer itself, so whatever it does, this matches."""
+    import tempfile as _tempfile
+    fd, name = _tempfile.mkstemp(prefix="trimmer_end_", suffix=".ffconcat")
+    os.close(fd)
+    listing = Path(name)
+    first = inpoint if inpoint is not None else start_time
+    if outpoint - first > 30:
+        first = inpoint = outpoint - 20     # a long part: only its end matters (the demuxer can't seek here)
+    try:
+        lines = ["ffconcat version 1.0", concat_file(path)]
+        if inpoint is not None:
+            lines.append(f"inpoint {inpoint:.6f}")
+        lines.append(f"outpoint {outpoint:.6f}")
+        listing.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        out = run_quiet([ffprobe_bin(), "-v", "error", "-f", "concat", "-safe", "0", "-select_streams", "v:0",
+                         "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(listing)])
+    except (FileNotFoundError, OSError):
+        return None
+    finally:
+        try:
+            listing.unlink()
+        except OSError:
+            pass
+    times = []
+    for line in out.stdout.splitlines():
+        try:
+            times.append(float(line.strip().strip(",")))
+        except ValueError:
+            pass
+    times = sorted(set(times))
+    if len(times) < 2:
+        return None
+    # One picture's length from the gaps between them: MKV rounds packet durations to whole
+    # milliseconds (16 ms at 60 fps), which would put the next part a little on top of this one.
+    steps = sorted(b - a for a, b in zip(times, times[1:]) if b - a > 0.0005)
+    return first + times[-1] + steps[len(steps) // 2]
+
+
 def keyframe_at_or_before(path, t: float) -> Optional[float]:
     kfs = keyframe_times(path, around=t)
     before = [k for k in kfs if k <= t + 0.001]
@@ -531,6 +581,19 @@ def has_encoder(name: str) -> bool:
             _cache[key] = any(line.split()[1:2] == [name]
                               for line in out.stdout.splitlines() if line.strip())
         except FileNotFoundError:
+            _cache[key] = False
+    return _cache[key]
+
+
+def can_set_rotation() -> bool:
+    """True if this ffmpeg has -display_rotation (6.0 and newer), which smart cut needs to keep a
+    phone video upright."""
+    key = ("opt", "display_rotation")
+    if key not in _cache:
+        try:
+            out = run_quiet([ffmpeg_bin(), "-hide_banner", "-h", "long"], timeout=30)
+            _cache[key] = "-display_rotation" in (out.stdout or "")
+        except (FileNotFoundError, subprocess.TimeoutExpired):
             _cache[key] = False
     return _cache[key]
 

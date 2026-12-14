@@ -196,10 +196,9 @@ def write_rescued(src: Path, pieces, duration: float, out: Path, cancel: CancelT
                   on_progress: ff.ProgressCallback = None) -> ff.RunResult:
     """Copy the readable pieces of `src`, in order and untouched (no re-encode), into `out`."""
     total = sum((duration if b is None else b) - a for a, b in pieces)
-    path = str(Path(src).resolve()).replace("'", "'\\''")
     lines = []
     for a, b in pieces:
-        lines.append(f"file '{path}'")
+        lines.append(ff.concat_file(src))
         if a > 0:
             lines.append(f"inpoint {a:.3f}")
         if b is not None:

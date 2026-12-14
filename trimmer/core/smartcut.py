@@ -28,7 +28,8 @@ from typing import Callable, List, Optional
 
 from . import ffmpeg as ff
 from .ffmpeg import CancelToken, FFmpegError, Progress, RunResult
-from .render import AudioPlan, Span, _container_args, _track_meta_args, copy_audio_maps, cut_audio_copy
+from .render import (AudioPlan, Span, _container_args, _maps, _track_meta_args, audio_mix_graph, copy_audio_maps,
+                     cut_audio_copy, exact_audio)
 from .util import safe_unlink
 
 SUPPORTED = {"h264": "libx264", "hevc": "libx265"}
@@ -52,17 +53,25 @@ class VideoProps:
     color_space: str = ""
     color_primaries: str = ""
     color_transfer: str = ""
+    rotation: int = 0           # a phone held upright: shown turned by this many degrees
 
 
 def video_props(path: Path) -> VideoProps:
     out = ff.run_quiet([ff.ffprobe_bin(), "-v", "error", "-select_streams", "v:0", "-show_entries",
                         "stream=codec_name,profile,level,pix_fmt,codec_tag_string,color_range,"
-                        "color_space,color_primaries,color_transfer", "-of", "json", str(path)])
+                        "color_space,color_primaries,color_transfer:stream_side_data=rotation", "-of", "json",
+                        str(path)])
     try:
         s = (json.loads(out.stdout).get("streams") or [{}])[0]
     except (json.JSONDecodeError, IndexError):
         s = {}
-    return VideoProps(codec=s.get("codec_name", ""), profile=s.get("profile", ""),
+    rotation = 0
+    for sd in s.get("side_data_list") or []:
+        try:
+            rotation = int(round(float(sd.get("rotation", 0)))) or rotation
+        except (TypeError, ValueError):
+            pass
+    return VideoProps(rotation=rotation, codec=s.get("codec_name", ""), profile=s.get("profile", ""),
                       level=int(s.get("level") or 0), pix_fmt=s.get("pix_fmt", ""),
                       tag=s.get("codec_tag_string", ""), color_range=s.get("color_range", ""),
                       color_space=s.get("color_space", ""), color_primaries=s.get("color_primaries", ""),
@@ -74,6 +83,8 @@ def unsupported_reason(info, props: VideoProps) -> Optional[str]:
         return f"smart cut supports H.264 and H.265 only (this clip is {props.codec or 'unknown'})"
     if not ff.has_encoder(SUPPORTED[props.codec]):
         return f"this ffmpeg has no {SUPPORTED[props.codec]} encoder"
+    if props.rotation and not ff.can_set_rotation():
+        return "this ffmpeg is too old to keep a phone video upright (6.0 or newer can)"
     return None
 
 
@@ -278,10 +289,11 @@ def smart_render(spans: List[Span], out_path: Path, audio: AudioPlan, *, mixed_l
                 if p.kind == "encode" or p.start - info.start_time <= 0.0005:
                     at = p.start - info.start_time      # -ss counts from the file's start
                     seek = ["-ss", f"{at - 0.0005:.6f}"] if at > 0.0005 else []
-                    inp = seek + ["-i", str(src)]
+                    # The pictures as stored, not turned upright: the copied pieces aren't turned.
+                    inp = seek + (["-autorotate", "0"] if props.rotation else []) + ["-i", str(src)]
                 else:
                     lst = td / f"in{idx}.ffconcat"
-                    lst.write_text(f"ffconcat version 1.0\nfile '{Path(src).resolve().as_posix()}'\n"
+                    lst.write_text(f"ffconcat version 1.0\n{ff.concat_file(src)}\n"
                                    f"inpoint {p.start:.6f}\n", encoding="utf-8")
                     inp = ["-f", "concat", "-safe", "0", "-i", str(lst)]
                 args = inp + ["-map", "0:v:0", "-frames:v", str(p.frames), "-an", "-sn", "-dn"]
@@ -293,7 +305,7 @@ def smart_render(spans: List[Span], out_path: Path, audio: AudioPlan, *, mixed_l
                 r = ff.run_ffmpeg(args, length, report(done, length), cancel, output_path=piece)
                 if not r.ok:
                     raise SmartCutError(f"writing a piece failed: {r.stderr_tail[-300:]}")
-                vlist.append(f"file '{piece.as_posix()}'")
+                vlist.append(ff.concat_file(piece))
                 if prev is not None and prev.kind == "encode" and p.kind == "copy":
                     seams.append(((out_t - (prev.end - prev.start), prev.end - prev.start), p.start, "in"))
                 if prev is not None and prev.kind == "copy" and p.kind == "encode":
@@ -304,7 +316,8 @@ def smart_render(spans: List[Span], out_path: Path, audio: AudioPlan, *, mixed_l
                 prev = p
 
         (td / "video.ffconcat").write_text("\n".join(vlist) + "\n", encoding="utf-8")
-        if selected:
+        changes_sound = bool(selected) and audio.needs_filter
+        if selected and not changes_sound:
             # Each part's audio is copied from where its first frame is, cut
             # so the sound never drifts from the picture across the joins.
             try:
@@ -312,11 +325,24 @@ def smart_render(spans: List[Span], out_path: Path, audio: AudioPlan, *, mixed_l
                                         for s, pl in zip(spans, plans)], td, cancel)
             except FFmpegError as e:
                 raise SmartCutError(str(e)[-300:])
-        args = ["-f", "concat", "-safe", "0", "-i", str(td / "video.ffconcat")]
+        # MPEG-TS pieces can't carry a phone video's rotation: put it back on the output.
+        args = (["-display_rotation:v:0", str(props.rotation)] if props.rotation else [])
+        args += ["-f", "concat", "-safe", "0", "-i", str(td / "video.ffconcat")]
         out_tracks: List[Optional[int]] = []
         maps = ["-map", "0:v:0"]
         codec = ["-c:v", "copy"]
-        if selected:
+        if changes_sound:
+            # Re-encoded anyway (a mix or volume change): cut to the exact frame times instead.
+            st = info.start_time
+            a_args, eparts, elabels = exact_audio(
+                [(src, pl[0].start - st, None if s.end is None else pl[-1].end - st) for s, pl in zip(spans, plans)],
+                1, selected)
+            mparts, mlabels, out_tracks = audio_mix_graph(audio, selected, elabels)
+            args += a_args
+            maps += _maps(mlabels)
+            codec += ["-c:a", "aac", "-b:a", "192k"]
+            args += ["-filter_complex", ";".join(eparts + mparts)]
+        elif selected:
             args += ["-f", "concat", "-safe", "0", "-i", str(alist)]
             fparts, amaps, out_tracks, acodec = copy_audio_maps(info, audio, selected, container,
                                                                 input_index=1)
