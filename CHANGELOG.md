@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.0 (not released yet)
+## 1.4.0 (2026-12-14)
 
 - New: Settings > Features, to turn on only the parts of Trimmer you use. The Replay merge tab
   switch has moved there, and on a new install the tab starts off (existing settings keep it as
