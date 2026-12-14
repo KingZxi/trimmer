@@ -163,11 +163,12 @@ def read_safely(path: Path) -> str:
     return path.with_name(path.name + ".bak").read_text(encoding="utf-8")
 
 
-def safe_unlink(path: Path, attempts: int = 8, delay: float = 0.25) -> None:
+def safe_unlink(path: Path, attempts: int = 8, delay: float = 0.25, wait=time.sleep) -> None:
     """Delete a file, retrying briefly while Windows still holds a handle.
 
     A just-killed ffmpeg can keep its output locked for a moment on Windows,
     which raised PermissionError in the old compressor. Kept from there.
+    `wait(seconds)` between tries (the GUI passes one that keeps Qt running).
     """
     path = Path(path)
     for attempt in range(attempts):
@@ -178,7 +179,7 @@ def safe_unlink(path: Path, attempts: int = 8, delay: float = 0.25) -> None:
         except PermissionError:
             if attempt == attempts - 1:
                 raise
-            time.sleep(delay)
+            wait(delay)
 
 
 def unique_path(path: Path) -> Path:
@@ -202,7 +203,8 @@ def same_file(a: Path, b: Path) -> bool:
         return False
 
 
-def recycle_or_delete(path: Path, permanent: bool = False, attempts: int = 12, delay: float = 0.5) -> str:
+def recycle_or_delete(path: Path, permanent: bool = False, attempts: int = 12, delay: float = 0.5,
+                      wait=time.sleep) -> str:
     """Send a file to the Recycle Bin (default) or delete it outright.
 
     Returns a short description of what happened. Raises OSError if neither
@@ -224,8 +226,8 @@ def recycle_or_delete(path: Path, permanent: bool = False, attempts: int = 12, d
             except OSError:
                 if attempt == attempts - 1 or not path.exists():
                     raise
-                time.sleep(delay)
-    safe_unlink(path, attempts=attempts, delay=delay)
+                wait(delay)
+    safe_unlink(path, attempts=attempts, delay=delay, wait=wait)
     return "deleted"
 
 

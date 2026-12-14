@@ -7,7 +7,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QCoreApplication, QEventLoop, Qt, QTimer
 from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QLabel, QMainWindow, QMessageBox,
                                QMenu, QSizePolicy, QSystemTrayIcon, QTabWidget, QToolBar, QToolButton,
@@ -57,6 +57,19 @@ def ask_close_choice(parent):
     clicked = box.clickedButton()
     choice = "save" if clicked is b_save else "discard" if clicked is b_discard else "cancel"
     return choice, remember.isChecked()
+
+
+def _wait_with_qt_running(seconds: float) -> None:
+    """Wait between tries at deleting a file without freezing Qt (user input still waits). A
+    viewer or the preview lets go of its file from Qt's event loop on Windows, so a plain sleep
+    kept the file locked through every try ("being used by another process")."""
+    end = time.monotonic() + seconds
+    while True:
+        QCoreApplication.processEvents(QEventLoop.ExcludeUserInputEvents, 50)
+        left = end - time.monotonic()
+        if left <= 0:
+            return
+        time.sleep(min(0.02, left))
 
 
 class MainWindow(QMainWindow):
@@ -232,7 +245,7 @@ class MainWindow(QMainWindow):
         gone, errors = [], []
         for p in paths:
             try:
-                recycle_or_delete(p, permanent=permanent)
+                recycle_or_delete(p, permanent=permanent, wait=_wait_with_qt_running)
                 gone.append(p)
             except OSError as e:
                 errors.append(f"{p.name}: {e}")

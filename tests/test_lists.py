@@ -3,9 +3,11 @@ warning), the hand cursor on things you can press, column dividers, and the Auto
 
 from pathlib import Path
 
+import pytest
+
 # First: this sets up the offscreen app and the tests' own data folder.
 from tests.gui_helpers import WORK, app, gameplay_clip, pump, replays, window  # noqa: F401
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import QCheckBox, QComboBox, QHeaderView, QPushButton
 
 from trimmer.core.encode import EncodeSettings
@@ -348,3 +350,31 @@ def test_queue_jobs_drag_to_reorder():
     q.items.clear()
     q._rebuild()
     w.close()
+
+
+def test_delete_tries_keep_qt_running(monkeypatch):
+    """On Windows a closed viewer or preview lets go of its file from Qt's event loop, but the
+    delete tries slept with Qt frozen, so every try found the file "being used by another
+    process" and Delete original failed. Here the file is held until a queued Qt event lets go."""
+    from trimmer.core import util
+    from trimmer.gui import main_window as mw
+
+    f = WORK / "held by a preview.mp4"
+    held = {"on": True}
+    real_unlink = Path.unlink
+
+    def unlink(self, *a, **k):
+        if self == f and held["on"]:
+            raise PermissionError(32, "The process cannot access the file because it is being used by another process")
+        return real_unlink(self, *a, **k)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    f.write_bytes(b"x")
+    QTimer.singleShot(0, lambda: held.update(on=False))
+    with pytest.raises(PermissionError):           # a plain sleep never lets the release happen
+        util.recycle_or_delete(f, permanent=True, attempts=3, delay=0.05)
+    held["on"] = True
+    assert util.recycle_or_delete(f, permanent=True, attempts=3, delay=0.05,
+                                  wait=mw._wait_with_qt_running) == "deleted"
+    assert not f.exists()
+
