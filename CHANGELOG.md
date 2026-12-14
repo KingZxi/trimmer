@@ -4,6 +4,8 @@
 
 - The update download window is roomier: the title isn't cut off, and the progress shows as
   "12.3 of 45.6 MB · 27%" under the bar instead of a percentage squeezed onto it.
+- Text in number boxes (Max gap, CRF, Keyframe every, ...) starts the same distance in as in the
+  drop-downs on every system; on Windows 1.4.0 it touched the left edge.
 
 ## 1.4.0 (2026-12-14)
 

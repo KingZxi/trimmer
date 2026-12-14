@@ -269,12 +269,19 @@ def apply_theme(app: QApplication, theme: str = "dark"):
 
 
 class _SpinPadding(QObject):
-    """Line up spin box text with the combo boxes' text. The stylesheet's padding already insets
-    it; the spin box's own line edit adds 2 px more, taken back here as it's first shown."""
+    """Line up spin box text with the combo boxes' text (10 px in: the 1 px border and 9 px
+    padding). Whether a spin box's stylesheet padding moves its inner line edit differs between
+    platforms (on Linux it does; on Windows it doesn't), so the inset is measured once the box is
+    laid out, and the line edit's text margin makes up the difference."""
+    TEXT_X = 10
+    LINE_EDIT_MARGIN = 2           # QLineEdit's own space before the text
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Polish and isinstance(obj, QAbstractSpinBox):
-            obj.lineEdit().setTextMargins(-2, 0, 0, 0)
+        if event.type() in (QEvent.Show, QEvent.Resize) and isinstance(obj, QAbstractSpinBox):
+            le = obj.lineEdit()
+            want = self.TEXT_X - le.geometry().x() - self.LINE_EDIT_MARGIN
+            if le.textMargins().left() != want:
+                le.setTextMargins(want, 0, 0, 0)
         return False
 
 

@@ -106,3 +106,18 @@ def test_vibrance_preview():
     assert dlg.form.vibrance.value() == 90 and not p.tmp.exists()
     w.settings.vibrance = False
     w.close()
+
+
+def test_spin_box_text_lines_up_with_drop_downs():
+    """Spin box text starts 10 px in, like a combo box's, whatever the platform does with padding."""
+    from trimmer.gui.settings_dialog import SettingsDialog
+    w = window(WORK / "out_spin")
+    d = SettingsDialog(w.settings, w.encoders, w)
+    d.show()
+    pump(0.3)
+    for spin in (d.gap, d.repeat, d.enc.crf, d.enc.gop):
+        le = spin.lineEdit()
+        if spin.isVisible():
+            assert le.geometry().x() + le.textMargins().left() + 2 == 10
+    d.reject()
+    w.close()
