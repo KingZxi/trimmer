@@ -1,6 +1,7 @@
 """Persistent app settings, stored as JSON in the app data folder."""
 
 import json
+import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -151,6 +152,8 @@ class AppSettings:
 
     def _import_old_merge_settings(self):
         """First run: carry over the old obs_merge.py Settings menu values."""
+        if os.environ.get("TRIMMER_DATA_DIR"):
+            return      # a separate settings folder (the tests): never read the real home folder's file
         try:
             old = json.loads(OLD_MERGE_SETTINGS.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
