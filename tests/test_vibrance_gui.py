@@ -55,7 +55,7 @@ def test_features_page_and_vibrance_slider():
 
 
 def test_jobs_follow_the_feature_switch():
-    from trimmer.gui.clips_tab import CustomEncodeDialog
+    from trimmer.gui.widgets import CustomEncodeDialog
     w = window(WORK / "out_vib_jobs")
     w._route([str(gameplay_clip())])
     pump(15, lambda: w.clips.entries)
@@ -77,7 +77,7 @@ def test_jobs_follow_the_feature_switch():
 
 
 def test_vibrance_preview():
-    from trimmer.gui.clips_tab import CustomEncodeDialog
+    from trimmer.gui.widgets import CustomEncodeDialog
     w = window(WORK / "out_vib_preview")
     clip = gameplay_clip()
     w._route([str(clip)])

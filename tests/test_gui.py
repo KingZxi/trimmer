@@ -14,7 +14,7 @@ from trimmer.core.jobs import JobOptions
 from trimmer.core.journal import load_queue
 from trimmer.core.session import session_path
 from trimmer.core.settings import AppSettings
-from trimmer.gui import main_window
+from trimmer.gui import main_window, widgets
 from trimmer.gui.settings_dialog import SettingsDialog
 
 
@@ -671,7 +671,7 @@ def test_send_replay_clips_to_clips_tab():
 
     # the list being rebuilt (fewer rows than sessions) must not break the track boxes or queueing
     m.sessions = m.sessions * 3
-    m._build_track_checks()
+    m._show_tracks()
     assert m._ticked() == []
     m.sessions = m.sessions[:1]
 
@@ -1310,7 +1310,6 @@ def test_merge_tab_edit_compress_settings(monkeypatch):
     """Replay merge has the same Edit… button as Clips: it starts from the
     preset shown and saves the result as the Custom settings."""
     from trimmer.core.encode import EncodeSettings
-    from trimmer.gui import clips_tab
     w = window(WORK / "out_edit")
     m = w.merge
     assert not m.b_custom.isEnabled()
@@ -1324,11 +1323,11 @@ def test_merge_tab_edit_compress_settings(monkeypatch):
         seen["start"] = dlg.form.settings().to_dict()
         dlg.form.set_settings(EncodeSettings(codec="av1", quality=40, ten_bit=True))
         return True
-    monkeypatch.setattr(clips_tab.CustomEncodeDialog, "exec", fake_exec)
+    monkeypatch.setattr(widgets.CustomEncodeDialog, "exec", fake_exec)
     m.b_custom.click()
     assert seen["start"] == EncodeSettings.from_dict(w.settings.presets[name]).to_dict()
     assert m.preset.currentIndex() == 0 and m.compress.isChecked()
-    e = m._enc(m.shared)
+    e = m.main.settings.preset_settings(m.shared["preset"])
     assert (e.codec, e.quality, e.ten_bit) == ("av1", 40, True)
     w.close()
 
@@ -1393,7 +1392,6 @@ def test_queue_menu_edit_custom_compression(monkeypatch):
     the job's own compression, saves as Custom and applies it."""
     from trimmer.core.encode import EncodeSettings
     from trimmer.core.jobs import ClipJob, JobOptions as JO
-    from trimmer.gui import clips_tab
     src = fx.single_clip(WORK / "src_qedit")
     w = window(WORK / "out_qedit")
     q = w.queue
@@ -1408,14 +1406,14 @@ def test_queue_menu_edit_custom_compression(monkeypatch):
         seen["start"] = dlg.form.settings()
         dlg.form.set_settings(EncodeSettings(codec="h265", quality=30, preset="fast", ten_bit=True))
         return True
-    monkeypatch.setattr(clips_tab.CustomEncodeDialog, "exec", fake_exec)
+    monkeypatch.setattr(widgets.CustomEncodeDialog, "exec", fake_exec)
     q.edit_compression([item])
     assert (seen["start"].codec, seen["start"].quality) == ("h264", 27)
     e = EncodeSettings.from_dict(item.job.encode)
     assert (e.codec, e.quality, e.preset, e.ten_bit) == ("h265", 30, "fast", True) and item.job.compress
     assert w.settings.encode_settings().quality == 30
     assert "H.265 10-bit CRF30" in q.table.item(q.items.index(item), 2).text()
-    monkeypatch.setattr(clips_tab.CustomEncodeDialog, "exec", lambda dlg: False)   # Cancel changes nothing
+    monkeypatch.setattr(widgets.CustomEncodeDialog, "exec", lambda dlg: False)   # Cancel changes nothing
     q.edit_compression([item])
     assert EncodeSettings.from_dict(item.job.encode).quality == 30
     q.remove_selected([item])
@@ -1427,7 +1425,6 @@ def test_queue_details_start_with_compression(monkeypatch):
     in place when the compression is changed."""
     from trimmer.core.encode import EncodeSettings
     from trimmer.core.jobs import ClipJob, JobOptions as JO
-    from trimmer.gui import clips_tab
     from trimmer.gui import queue_tab as qt
     src = fx.single_clip(WORK / "src_qline")
     w = window(WORK / "out_qline")
@@ -1441,7 +1438,7 @@ def test_queue_details_start_with_compression(monkeypatch):
     first = lambda: q.log.toPlainText().splitlines()[0]
     assert first() == "Compression: H.264 (libx264), CRF 27, preset ultrafast, audio copied, max 720p"
     q._note(item, ["a note"])
-    monkeypatch.setattr(clips_tab.CustomEncodeDialog, "exec", lambda dlg: (
+    monkeypatch.setattr(widgets.CustomEncodeDialog, "exec", lambda dlg: (
         dlg.form.set_settings(EncodeSettings(codec="h265", quality=30, preset="fast", audio="160")) or True))
     q.edit_compression([item])
     assert first() == "Compression: H.265 (libx265), CRF 30, preset fast, audio 160 kbps"

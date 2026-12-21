@@ -179,9 +179,22 @@ class AppSettings:
     def encode_settings(self) -> EncodeSettings:
         return EncodeSettings.from_dict(self.encode)
 
+    def preset_settings(self, name: str) -> EncodeSettings:
+        """A preset's settings; Custom, or a preset that is gone, gives the custom ones."""
+        return EncodeSettings.from_dict(self.presets[name]) if name in self.presets else self.encode_settings()
+
+    @property
+    def where_deleted(self) -> str:
+        """What happens to deleted originals, in words."""
+        return "permanently deleted" if self.permanent_delete else "moved to the Recycle Bin"
+
     def for_job(self, encode: dict) -> dict:
         """A preset's or the custom settings, as a new job gets them: without the vibrance
         boost while that feature is turned off (the preset keeps its value for when it's back)."""
         if self.vibrance or not (encode or {}).get("vibrance"):
             return dict(encode)
         return {**encode, "vibrance": 0}
+
+    def job_encode(self, preset: str) -> dict:
+        """The compression settings of a new job that uses this preset."""
+        return self.for_job(self.preset_settings(preset).to_dict())

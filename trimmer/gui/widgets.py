@@ -11,9 +11,10 @@ from typing import Optional
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter, QPainterPath,
                            QPen, QShortcut)
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
-                               QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox, QPushButton, QSlider, QSpinBox, QStyle, QStyleOptionSlider,
-                               QTableWidget, QToolButton, QTreeWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+                               QFileDialog, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu, QMessageBox,
+                               QPushButton, QSlider, QSpinBox, QStyle, QStyleOptionSlider, QTableWidget, QToolButton,
+                               QTreeWidget, QVBoxLayout, QWidget)
 
 from ..core.describe import preset_summary
 from ..core.encode import CODECS, ENCODERS, VALID_PRESETS, VIBRANCE_MAX, EncodeSettings, give_up_target
@@ -29,6 +30,12 @@ def reveal(path: Path):
         subprocess.Popen(["explorer", "/select,", str(path)])
     else:
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent if path.is_file() else path)))
+
+
+def delete_action_text(settings, what: str) -> str:
+    """The right-click menu's delete action for `what` ("3 clips"), as Settings say to delete."""
+    return (f"Delete {what} permanently…" if settings.permanent_delete
+            else f"Move {what} to the Recycle Bin…") + "\tShift+Del"
 
 
 def show_in_folder(parent, path) -> bool:
@@ -310,6 +317,46 @@ class OwnOptions:
             self._set_own(it, None)
         self._options_changed(items)
         self._show_current_opts()
+
+    def _build_track_checks(self, audio, st):
+        """One keep and one rip checkbox per audio track in `audio`, ticked as `st` says."""
+        for lay in (self.keep_lay, self.rip_lay):
+            while lay.count():
+                w = lay.takeAt(0).widget()
+                if w:
+                    w.deleteLater()
+        self.keep_checks, self.rip_checks = [], []
+        rows = ((self.keep_lay, self.keep_checks, "drop_tracks"), (self.rip_lay, self.rip_checks, "rip_tracks"))
+        for t, track in enumerate(audio):
+            for lay, checks, key in rows:
+                box = QCheckBox(f"{t + 1}: {track.label}")
+                box.setChecked((t in st[key]) == (key == "rip_tracks"))
+                box.toggled.connect(lambda on, t=t, key=key: self._track_toggled(key, t, on))
+                lay.addWidget(box)
+                checks.append(box)
+        for lay, _checks, _key in rows:
+            if not audio:
+                lay.addWidget(QLabel("(no audio)"))
+            lay.addStretch(1)
+
+    @staticmethod
+    def _track_choice(st: dict, n: int) -> dict:
+        """The audio fields of a job for a source with n tracks."""
+        tracks = [t for t in range(n) if t not in st["drop_tracks"]]
+        return {"audio_tracks": None if len(tracks) == n else tracks,
+                "mix_tracks": tracks if st["mix"] and len(tracks) >= 2 else None,
+                "keep_mixed_originals": st["mix_keep"]}
+
+    def edit_custom(self):
+        """Start from the preset shown, save the result as the Custom settings and switch to them."""
+        settings = self.main.settings
+        dlg = CustomEncodeDialog(settings.preset_settings(self.preset.currentText()), self.main.encoders, self,
+                                 self.main)
+        if dlg.exec():
+            settings.encode = dlg.form.settings().to_dict()
+            settings.save()
+            self.preset.setCurrentIndex(0)
+            self.compress.setChecked(True)
 
 
 CUSTOM_PRESET = "Custom (Settings)"
@@ -956,6 +1003,22 @@ def hbox(*widgets, stretch_end=True):
     if stretch_end:
         lay.addStretch(1)
     return w
+
+
+class CustomEncodeDialog(QDialog):
+    def __init__(self, settings: EncodeSettings, encoders, parent=None, main=None):
+        """main: the main window, for the Vibrance row (shown when that feature is on) and its preview."""
+        super().__init__(parent)
+        self.setWindowTitle("Compression settings")
+        lay = QVBoxLayout(self)
+        self.form = EncodeForm(encoders, vibrance=bool(main and main.settings.vibrance),
+                               frame_source=main.frame_source if main else None)
+        self.form.set_settings(settings)
+        lay.addWidget(self.form)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
 
 
 class TrackPicker(QComboBox):

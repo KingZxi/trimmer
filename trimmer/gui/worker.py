@@ -267,3 +267,15 @@ class Task(QThread):
             self.done.emit(self.fn(*self.args))
         except Exception as e:
             self.failed.emit(str(e))
+
+
+def start_task(owner, fn, done, failed=None) -> Task:
+    """Run fn in the background for a tab or window, then call done(result), or failed(text), back on
+    the GUI's thread. The task is kept in owner.tasks, which closing the window waits for."""
+    t = Task(fn, parent=owner)
+    t.done.connect(done)
+    if failed is not None:
+        t.failed.connect(failed)
+    owner.tasks.append(t)
+    t.start()
+    return t

@@ -22,9 +22,8 @@ from ..core.encode import EncodeSettings
 from ..core.estimate import prepare_job
 from ..core.journal import save_queue
 from ..core.util import format_hms, format_size, logs_dir, sanitize_filename
-from .clips_tab import CustomEncodeDialog
 from .theme import set_kind
-from .widgets import HeaderSort, HintTable, hbox, label, show_in_folder, sort_text
+from .widgets import CustomEncodeDialog, HeaderSort, HintTable, hbox, label, show_in_folder, sort_text
 from .worker import QueueItem, QueueRunner, Task
 
 STATUS_TEXT = {"queued": "Waiting", "running": "Working", "done": "Done", "reverted": "Kept original",
@@ -857,7 +856,7 @@ class QueueTab(QWidget):
                 it.job.compress = False
             else:
                 it.job.compress = True
-                it.job.encode = s.for_job(s.presets[preset] if preset in s.presets else s.encode_settings().to_dict())
+                it.job.encode = s.job_encode(preset)
                 if isinstance(it.job, J.ClipJob) and not it.job.make_video:
                     it.job.compress = False
         self._edited(items)
@@ -894,7 +893,7 @@ class QueueTab(QWidget):
         self._edited(items)
 
     def _confirm_delete(self, n):
-        where = "permanently deleted" if self.main.settings.permanent_delete else "moved to the Recycle Bin"
+        where = self.main.settings.where_deleted
         return QMessageBox.question(self, "Delete originals?",
                                     f"The original file(s) for {n} job(s) will be {where} after their "
                                     f"outputs are saved and checked. Continue?") == QMessageBox.Yes

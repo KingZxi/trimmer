@@ -9,13 +9,12 @@ from pathlib import Path
 from PySide6.QtCore import QItemSelectionModel, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
-                               QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QProgressDialog, QPushButton,
+                               QGroupBox, QHBoxLayout, QLineEdit, QMenu, QMessageBox, QProgressDialog, QPushButton,
                                QRadioButton, QScrollArea, QSplitter, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
 from ..core import merge as mg
 from ..core import usage
-from ..core.encode import EncodeSettings
 from ..core import ffmpeg as ff
 from ..core.ffmpeg import CancelToken
 from ..core.render import AUDIO_RIP_FORMATS
@@ -23,12 +22,11 @@ from ..core.jobs import JobContext, JobOptions, MergeJob, run_job, session_names
 from ..core.util import VIDEO_EXTENSIONS, format_hms, format_hms_ms, parse_timecode, same_file, sanitize_filename
 from .theme import colour, set_kind
 from .widgets import (OWN_TIP, STAR, HeaderSort, HintTree, OptionBinding, OwnOptions, card, clean_opts, copy_opts,
-                      fill_presets, hbox, label, show_in_folder, show_preset, sort_text)
-from .clips_tab import CustomEncodeDialog
+                      delete_action_text, fill_presets, hbox, label, show_in_folder, show_preset, sort_text)
 from .folder_watch import FolderWatcher
 from .preview import PreviewDialog
 from .queue_checks import check_new_jobs
-from .worker import Task
+from .worker import start_task
 
 
 class SessionView(QWidget):
@@ -451,7 +449,7 @@ class MergeTab(OwnOptions, QWidget):
                                  else f"Options for {len(sel)} selected sessions")
             self.opts_hint.setText("Changes apply to the selected session" + ("s" if len(sel) > 1 else "")
                                    + " only, ★ marks own options")
-        self._build_track_checks()
+        self._show_tracks()
         self.form.write(self._shown_opts())
         self.b_shared.setEnabled(any(id(self.sessions[i]) in self.custom for i in sel))
 
@@ -554,11 +552,8 @@ class MergeTab(OwnOptions, QWidget):
 
         # A slower, older detection (or one from before Clear) finishing last would put back a
         # stale list: a replay just added or removed, or every cleared clip.
-        t = Task(work, parent=self)
-        t.done.connect(lambda r: gen == self._detect_gen and self._show(r[0], r[1], notes))
-        t.failed.connect(lambda m: gen == self._detect_gen and self.status.emit(f"Couldn't read the clips: {m}"))
-        self.tasks.append(t)
-        t.start()
+        start_task(self, work, lambda r: gen == self._detect_gen and self._show(r[0], r[1], notes),
+                   lambda m: gen == self._detect_gen and self.status.emit(f"Couldn't read the clips: {m}"))
 
     def sort_by(self, col, descending=False):
         """Reorder the sessions by a column. Rows keep their ticks, names, notes and selection;
@@ -763,11 +758,11 @@ class MergeTab(OwnOptions, QWidget):
         finally:
             self.tree.blockSignals(False)
         self.tree.viewport().update()
-        self._build_track_checks()
+        self._show_tracks()
 
     def _name_changed(self, item, col):
         if col == 0 and item.parent() is None:
-            self._build_track_checks()
+            self._show_tracks()
             # Shift-click on a session's tick: copy its new state to every session
             if QApplication.keyboardModifiers() & Qt.ShiftModifier:
                 self._set_all_checked(item.checkState(0))
@@ -826,10 +821,7 @@ class MergeTab(OwnOptions, QWidget):
         except Exception:
             self.used[key] = ({}, "quick")
         use_packets = bool(self.main.settings.ui.get("packet_matching", True))
-        t = Task(lambda: usage.used_exact(s, mopts, use_packets), parent=self)
-        t.done.connect(lambda r, key=key: self._used_ready(key, r))
-        self.tasks.append(t)
-        t.start()
+        start_task(self, lambda: usage.used_exact(s, mopts, use_packets), lambda r: self._used_ready(key, r))
 
     def _used_ready(self, key, result):
         ranges, how = result
@@ -945,11 +937,7 @@ class MergeTab(OwnOptions, QWidget):
             if not token.cancelled:
                 QMessageBox.warning(self, "Preview failed", msg or "The merged preview couldn't be built.")
 
-        t = Task(work, parent=self)
-        t.done.connect(done)
-        t.failed.connect(failed)
-        self.tasks.append(t)
-        t.start()
+        start_task(self, work, done, failed)
 
     def _sel(self):
         self._show_opts()
@@ -1016,8 +1004,7 @@ class MergeTab(OwnOptions, QWidget):
         m.addSeparator()
         what = f"{len(clips)} clip{'s' if len(clips) != 1 else ''}"
         m.addAction(f"Remove {what} from the list\tDel", lambda: self.remove_selected())
-        m.addAction((f"Delete {what} permanently…" if self.main.settings.permanent_delete
-                     else f"Move {what} to the Recycle Bin…") + "\tShift+Del", lambda: self.delete_selected())
+        m.addAction(delete_action_text(self.main.settings, what), lambda: self.delete_selected())
         m.exec(self.tree.viewport().mapToGlobal(pos))
 
     def _take(self, paths):
@@ -1127,52 +1114,10 @@ class MergeTab(OwnOptions, QWidget):
             return [self.sessions[i] for i in sel]
         return self._ticked() or list(self.sessions)
 
-    def _build_track_checks(self):
-        """One keep and one rip checkbox per audio track of the sessions in play, ticked as the
-        options shown say."""
-        st = self._shown_opts()
-        for lay in (self.keep_lay, self.rip_lay):
-            while lay.count():
-                w = lay.takeAt(0).widget()
-                if w:
-                    w.deleteLater()
+    def _show_tracks(self):
+        """The keep and rip checkboxes for the tracks of the sessions in play."""
         clips = [c for s in self._track_sessions() for c in s.clips]
-        ref = max((c.info.audio for c in clips), key=len, default=[])
-        n = len(ref)
-        self.keep_checks, self.rip_checks = [], []
-        for t in range(n):
-            text = f"{t + 1}: {ref[t].label}"
-            k = QCheckBox(text)
-            k.setChecked(t not in st["drop_tracks"])
-            k.toggled.connect(lambda on, t=t: self._track_toggled("drop_tracks", t, on))
-            self.keep_lay.addWidget(k)
-            self.keep_checks.append(k)
-            rc = QCheckBox(text)
-            rc.setChecked(t in st["rip_tracks"])
-            rc.toggled.connect(lambda on, t=t: self._track_toggled("rip_tracks", t, on))
-            self.rip_lay.addWidget(rc)
-            self.rip_checks.append(rc)
-        if n == 0:
-            self.keep_lay.addWidget(QLabel("(no audio)"))
-            self.rip_lay.addWidget(QLabel("(no audio)"))
-        self.keep_lay.addStretch(1)
-        self.rip_lay.addStretch(1)
-
-    def _enc(self, st) -> EncodeSettings:
-        name = st["preset"]
-        s = self.main.settings
-        return EncodeSettings.from_dict(s.presets[name]) if name in s.presets else s.encode_settings()
-
-    def edit_custom(self):
-        """Same as the Clips tab: start from the preset shown, save the
-        result as the Custom settings and switch to them."""
-        dlg = CustomEncodeDialog(self._enc({"preset": self.preset.currentText()}), self.main.encoders, self,
-                                 self.main)
-        if dlg.exec():
-            self.main.settings.encode = dlg.form.settings().to_dict()
-            self.main.settings.save()
-            self.preset.setCurrentIndex(0)
-            self.compress.setChecked(True)
+        self._build_track_checks(max((c.info.audio for c in clips), key=len, default=[]), self._shown_opts())
 
     def queue(self):
         """Queue each ticked session with its own options, or the shared ones."""
@@ -1181,7 +1126,7 @@ class MergeTab(OwnOptions, QWidget):
             QMessageBox.information(self, "Nothing ticked", "Tick at least one session.")
             return
         for s, st in chosen:
-            enc = self._enc(st)
+            enc = self.main.settings.preset_settings(st["preset"])
             if st["save_video"] and st["compress"] and enc.problems():
                 QMessageBox.warning(self, "Compression settings", "\n".join(enc.problems()))
                 return
@@ -1199,20 +1144,17 @@ class MergeTab(OwnOptions, QWidget):
             plans.append((s, st, n_tracks, rips, rip_video))
         n = sum(len(s.clips) for s, st in chosen if st["delete_orig"])
         if n:
-            where = "permanently deleted" if self.main.settings.permanent_delete else "moved to the Recycle Bin"
+            where = self.main.settings.where_deleted
             if QMessageBox.question(self, "Delete originals?",
                                     f"{n} original clip(s) will be {where} once each result is saved and "
                                     f"checked. Continue?") != QMessageBox.Yes:
                 return
         jobs = []
         for s, st, n_tracks, rips, rip_video in plans:
-            tracks = [t for t in range(n_tracks) if t not in st["drop_tracks"]]
             jobs.append(MergeJob(
                 clip_paths=[str(c.path) for c in s.clips], make_video=st["save_video"],
-                compress=st["save_video"] and st["compress"], encode=self.main.settings.for_job(self._enc(st).to_dict()),
-                audio_tracks=None if len(tracks) == n_tracks else tracks,
-                mix_tracks=tracks if st["mix"] and len(tracks) >= 2 else None,
-                keep_mixed_originals=st["mix_keep"],
+                compress=st["save_video"] and st["compress"], encode=self.main.settings.job_encode(st["preset"]),
+                **self._track_choice(st, n_tracks),
                 rip_audio_tracks=rips, rip_video=rip_video,
                 title_text=f"Session {s.name}", options=self._opts(st),
                 output_name=self.tree.topLevelItem(self.sessions.index(s)).data(3, Qt.UserRole) or ""))

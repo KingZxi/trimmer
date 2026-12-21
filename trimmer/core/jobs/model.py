@@ -134,6 +134,17 @@ def job_from_dict(d: dict):
     return cls(options=opts, **fields_)
 
 
+def jobs_from_dicts(saved) -> list:
+    """The jobs of a saved queue or autosave, without the ones that can't be read."""
+    jobs = []
+    for d in saved or []:
+        try:
+            jobs.append(job_from_dict(d))
+        except (TypeError, ValueError, KeyError):
+            continue
+    return jobs
+
+
 @dataclass
 class JobResult:
     status: str = "done"                  # done | reverted | failed | skipped | cancelled

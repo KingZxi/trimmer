@@ -191,7 +191,7 @@ def test_lists_leave_out_hidden_presets_but_keep_ones_in_use(monkeypatch):
     tab.table.selectRow(0)
     assert tab.preset.currentText() == DISCORD                      # shown, not as Custom
     assert "Hidden in Settings" in tab.preset.itemData(tab.preset.currentIndex(), Qt.ToolTipRole)
-    assert tab.encode_settings(DISCORD).target_size_mb == 9.5
+    assert tab.main.settings.preset_settings(DISCORD).target_size_mb == 9.5
     tab.table.selectRow(1)
     assert DISCORD not in combo_items(tab.preset)                   # gone again once nothing uses it
 

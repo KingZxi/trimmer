@@ -12,7 +12,7 @@ from .playback import HAVE_PLAYBACK, NO_SOUND, NO_SOUND_TIP, PLAYBACK_ERROR, QVi
 from .player import PlayerControls
 from .theme import set_kind
 from .widgets import FullScreen, Timeline, TrackPicker, card, hbox, label
-from .worker import Task
+from .worker import start_task
 
 
 class PreviewDialog(PlayerControls, QDialog):
@@ -115,10 +115,7 @@ class PreviewDialog(PlayerControls, QDialog):
             jobs.append((lambda: peek.thumbnails(path, info.duration, count),
                          lambda th: self.timeline.set_peek(thumbs=th)))
         for work, show in jobs:
-            t = Task(work, parent=main)
-            t.done.connect(lambda r, show=show: self._open and show(r))
-            main.tasks.append(t)
-            t.start()
+            start_task(main, work, lambda r, show=show: self._open and show(r))
 
     def _dur(self, ms):
         self.timeline.set_state(duration=ms / 1000, snaps=self.marks)

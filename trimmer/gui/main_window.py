@@ -27,7 +27,7 @@ from .settings_dialog import SettingsDialog, TipsDialog
 from .system_hooks import QueueGuard
 from .updates import Updater, open_releases_page
 from .widgets import apply_theme, label
-from .worker import Task
+from .worker import start_task
 
 HW_TEST = {"nvenc": "h264_nvenc", "qsv": "h264_qsv", "amf": "h264_amf"}
 
@@ -39,6 +39,11 @@ def detect_encoders():
         if ff.encoder_works(name):
             found.append(key)
     return found
+
+
+def _name_list(names: list, most: int) -> str:
+    """The first `most` names, one per line, and how many more there are."""
+    return "\n".join(names[:most]) + (f"\n… and {len(names) - most} more" if len(names) > most else "")
 
 
 def ask_close_choice(parent):
@@ -230,11 +235,11 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 parent, "In the queue",
                 f"{len(busy)} file(s) are still waiting or being saved in the queue and were left alone:\n\n"
-                + "\n".join(p.name for p in busy[:8]) + (f"\n… and {len(busy) - 8} more" if len(busy) > 8 else ""))
+                + _name_list([p.name for p in busy], 8))
         if not paths:
             return []
         permanent = self.settings.permanent_delete
-        names = "\n".join(p.name for p in paths[:8]) + (f"\n… and {len(paths) - 8} more" if len(paths) > 8 else "")
+        names = _name_list([p.name for p in paths], 8)
         if permanent:
             title, text = "Delete permanently?", (f"Permanently delete {len(paths)} file(s)? "
                                                   f"This can't be undone.\n\n{names}")
@@ -378,10 +383,7 @@ class MainWindow(QMainWindow):
             self.show_status("Hardware encoding available: " + ", ".join(hw) if hw
                              else "No hardware encoder found; using the CPU.")
 
-        t = Task(detect_encoders, parent=self)
-        t.done.connect(found)
-        self.tasks.append(t)
-        t.start()
+        start_task(self, detect_encoders, found)
         if self._restored:              # another ffmpeg folder picked in Settings: nothing to bring back
             return
         self._restored = True
@@ -485,12 +487,7 @@ class MainWindow(QMainWindow):
             missing += self.clips.restore(clips)
         if isinstance(merge, dict):
             missing += self.merge.restore(merge)
-        jobs = []
-        for d in state.get("queue") or []:
-            try:
-                jobs.append(J.job_from_dict(d))
-            except (TypeError, ValueError, KeyError):
-                continue
+        jobs = J.jobs_from_dicts(state.get("queue"))
         for j in jobs:
             missing += [p for p in j.sources() if not Path(p).exists()]
         jobs = [j for j in jobs if all(Path(p).exists() for p in j.sources())]
@@ -505,19 +502,13 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self, "Some files are gone",
                 f"{len(names)} saved file(s) no longer exist and were skipped:\n\n"
-                + "\n".join(names[:12]) + (f"\n… and {len(names) - 12} more" if len(names) > 12 else ""))
+                + _name_list(names, 12))
 
     def _restore_queue(self):
         saved = load_queue()
         if not saved or self.queue.items:
             return
-        jobs = []
-        for d in saved:
-            try:
-                jobs.append(J.job_from_dict(d))
-            except (TypeError, ValueError, KeyError):
-                continue
-        jobs = [j for j in jobs if all(Path(p).exists() for p in j.sources())]
+        jobs = [j for j in J.jobs_from_dicts(saved) if all(Path(p).exists() for p in j.sources())]
         if not jobs:
             clear_queue()
             return

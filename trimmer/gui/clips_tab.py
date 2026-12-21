@@ -5,14 +5,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFrame,
-                               QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMenu, QMessageBox,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFrame,
+                               QGroupBox, QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QMenu, QMessageBox,
                                QPushButton, QScrollArea, QSplitter, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
 from ..core import ffmpeg as ff
 from ..core import peek
-from ..core.encode import EncodeSettings
 from ..core.estimate import estimate_size
 from ..core.ffmpeg import CancelToken
 from ..core.jobs import ClipJob, JobOptions
@@ -20,12 +19,12 @@ from ..core.render import AUDIO_RIP_FORMATS
 from ..core.util import format_hms, format_hms_ms, format_size, same_file, sanitize_filename
 from .queue_checks import check_new_jobs
 from .theme import set_kind
-from .widgets import (OWN_TIP, STAR, EncodeForm, FullScreen, HeaderSort, HintTable, OptionBinding, OwnOptions,
+from .widgets import (OWN_TIP, STAR, FullScreen, HeaderSort, HintTable, OptionBinding, OwnOptions,
                       Timeline, TrackPicker, card, clean_opts, clearable, copy_opts, hbox, label, show_in_folder,
-                      fill_presets, show_preset, sort_text)
+                      delete_action_text, fill_presets, show_preset, sort_text)
 from .playback import HAVE_PLAYBACK, NO_SOUND, NO_SOUND_TIP, PLAYBACK_ERROR, QVideoWidget
 from .player import PlayerControls
-from .worker import Task
+from .worker import start_task
 
 COLS = ["Name", "Length", "Size", "Video", "Audio tracks", "Trim", "Notes"]
 
@@ -62,22 +61,6 @@ def quick_fingerprint(path: Path) -> str:
             f.seek(-(1 << 20), 2)
             h.update(f.read(1 << 20))
     return h.hexdigest()
-
-
-class CustomEncodeDialog(QDialog):
-    def __init__(self, settings: EncodeSettings, encoders, parent=None, main=None):
-        """main: the main window, for the Vibrance row (shown when that feature is on) and its preview."""
-        super().__init__(parent)
-        self.setWindowTitle("Compression settings")
-        lay = QVBoxLayout(self)
-        self.form = EncodeForm(encoders, vibrance=bool(main and main.settings.vibrance),
-                               frame_source=main.frame_source if main else None)
-        self.form.set_settings(settings)
-        lay.addWidget(self.form)
-        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
 
 
 class ClipsTab(OwnOptions, PlayerControls, QWidget):
@@ -283,8 +266,8 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
         gl = QVBoxLayout(g_out)
         gl.setSpacing(4)
         self.track_box = QWidget()
-        self.track_lay = QHBoxLayout(self.track_box)
-        self.track_lay.setContentsMargins(0, 0, 0, 0)
+        self.keep_lay = QHBoxLayout(self.track_box)
+        self.keep_lay.setContentsMargins(0, 0, 0, 0)
         gl.addWidget(hbox(label("Audio tracks", "muted"), self.track_box))
         self.mix = QCheckBox("Mix kept tracks into one, so phones and Discord play all of them")
         self.mix_keep = QCheckBox("Also keep the separate tracks")
@@ -387,22 +370,6 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
                                  + ("permanently" if s.permanent_delete else "to Recycle Bin") + ")")
         self._show_opts(self.selected_entries())
 
-    def encode_settings(self, name=None) -> EncodeSettings:
-        """A preset's settings (default: the one shown)."""
-        name = self.preset.currentText() if name is None else name
-        s = self.main.settings
-        if name in s.presets:
-            return EncodeSettings.from_dict(s.presets[name])
-        return s.encode_settings()
-
-    def edit_custom(self):
-        dlg = CustomEncodeDialog(self.encode_settings(), self.main.encoders, self, self.main)
-        if dlg.exec():
-            self.main.settings.encode = dlg.form.settings().to_dict()
-            self.main.settings.save()
-            self.preset.setCurrentIndex(0)
-            self.compress.setChecked(True)
-
     # --------------------------------------------------------------- list
     def add_paths(self, paths):
         """Probe in the background so big drops don't freeze the window."""
@@ -419,10 +386,7 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
             return out
 
         gen = self._add_gen
-        t = Task(work, parent=self)
-        t.done.connect(lambda r: gen == self._add_gen and self._add_probed(r))
-        self.tasks.append(t)
-        t.start()
+        start_task(self, work, lambda r: gen == self._add_gen and self._add_probed(r))
 
     def _add_probed(self, results):
         added, dups, long_paths, errors = 0, 0, 0, []
@@ -658,8 +622,7 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
             m.addAction(f"Split {len(first.segments)} parts into separate clips", lambda: self.split_parts(first))
         m.addSeparator()
         m.addAction(f"Remove {what} from the list", self.remove_selected)
-        m.addAction((f"Delete {what} permanently…" if self.main.settings.permanent_delete
-                     else f"Move {what} to the Recycle Bin…") + "\tShift+Del", lambda: self.delete_selected())
+        m.addAction(delete_action_text(self.main.settings, what), lambda: self.delete_selected())
         m.exec(self.table.viewport().mapToGlobal(pos))
 
     def split_parts(self, e=None):
@@ -799,40 +762,12 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
         else:
             self.opts_title.setText(f"Options for {len(sel)} selected clips")
         st = self._eff(sel[0]) if sel else self.shared
-        self._build_track_checks(sel or self.entries, st)
+        self._build_track_checks(max((e.info.audio for e in sel or self.entries), key=len, default=[]), st)
         self.form.write(st)
         self.b_shared.setEnabled(any(e.opts is not None for e in sel))
 
     def deselect_all(self):
         self.table.selectionModel().clear()
-
-    def _build_track_checks(self, entries, st):
-        """One keep and one rip checkbox per audio track of these clips, ticked as `st` says."""
-        for lay in (self.track_lay, self.rip_lay):
-            while lay.count():
-                w = lay.takeAt(0).widget()
-                if w:
-                    w.deleteLater()
-        n = max((len(e.info.audio) for e in entries), default=0)
-        ref = max(entries, key=lambda e: len(e.info.audio)).info.audio if entries else []
-        self.keep_checks, self.rip_checks = [], []
-        for t in range(n):
-            label = f"{t + 1}: {ref[t].label}" if t < len(ref) else f"Track {t + 1}"
-            k = QCheckBox(label)
-            k.setChecked(t not in st["drop_tracks"])
-            k.toggled.connect(lambda on, t=t: self._track_toggled("drop_tracks", t, on))
-            self.track_lay.addWidget(k)
-            self.keep_checks.append(k)
-            rc = QCheckBox(label)
-            rc.setChecked(t in st["rip_tracks"])
-            rc.toggled.connect(lambda on, t=t: self._track_toggled("rip_tracks", t, on))
-            self.rip_lay.addWidget(rc)
-            self.rip_checks.append(rc)
-        if n == 0:
-            self.track_lay.addWidget(QLabel("(no audio)"))
-            self.rip_lay.addWidget(QLabel("(no audio)"))
-        self.track_lay.addStretch(1)
-        self.rip_lay.addStretch(1)
 
     # ------------------------------------------------------------- preview
     def _load(self, e):
@@ -860,15 +795,11 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
             return
         count = self.thumbnail_count()
         if e.info.audio:
-            t = Task(lambda: peek.waveform(e.path), parent=self)
-            t.done.connect(lambda w, e=e: e is self.current and self.timeline.set_peek(waveform=w))
-            self.tasks.append(t)
-            t.start()
+            start_task(self, lambda: peek.waveform(e.path),
+                       lambda w: e is self.current and self.timeline.set_peek(waveform=w))
         if e.info.has_video:
-            t = Task(lambda: peek.thumbnails(e.path, e.info.duration, count), parent=self)
-            t.done.connect(lambda th, e=e: e is self.current and self.timeline.set_peek(thumbs=th))
-            self.tasks.append(t)
-            t.start()
+            start_task(self, lambda: peek.thumbnails(e.path, e.info.duration, count),
+                       lambda th: e is self.current and self.timeline.set_peek(thumbs=th))
 
     def open_info(self):
         return self.current.info if self.current else None
@@ -937,10 +868,8 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
         self._update_info()
         if e.segments:
             starts = [a for a, _ in e.segments]
-            t = Task(lambda: [ff.keyframe_at_or_before(e.path, s) for s in starts], parent=self)
-            t.done.connect(lambda kfs, e=e: self._show_snaps(e, kfs))
-            self.tasks.append(t)
-            t.start()
+            start_task(self, lambda: [ff.keyframe_at_or_before(e.path, s) for s in starts],
+                       lambda kfs: self._show_snaps(e, kfs))
 
     def _show_snaps(self, e, kfs):
         if e is not self.current:
@@ -984,7 +913,7 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
         """One job per clip, each with its own options or the shared ones."""
         plans = [(e, self._eff(e)) for e in entries]
         for e, st in plans:
-            problems = self.encode_settings(st["preset"]).problems() if st["save_video"] and st["compress"] else []
+            problems = self.main.settings.preset_settings(st["preset"]).problems() if st["save_video"] and st["compress"] else []
             if problems:
                 QMessageBox.warning(self, "Compression settings", "\n".join(problems))
                 return []
@@ -999,13 +928,10 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
         jobs = []
         for e, st in plans:
             n = len(e.info.audio)
-            tracks = [t for t in range(n) if t not in st["drop_tracks"]]
             job = ClipJob(
                 source=str(e.path), segments=list(e.segments), make_video=st["save_video"],
-                audio_tracks=None if len(tracks) == n else tracks,
-                mix_tracks=tracks if (st["mix"] and len(tracks) >= 2) else None,
-                keep_mixed_originals=st["mix_keep"],
-                compress=st["save_video"] and st["compress"], encode=self.main.settings.for_job(self.encode_settings(st["preset"]).to_dict()),
+                **self._track_choice(st, n),
+                compress=st["save_video"] and st["compress"], encode=self.main.settings.job_encode(st["preset"]),
                 rip_audio_tracks=[t for t in st["rip_tracks"] if t < n], rip_video=st["rip_video"],
                 output_name=e.out_name,
                 options=self._options(st))
@@ -1018,7 +944,7 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
             return
         n = sum(1 for e in entries if self._eff(e)["delete_orig"])
         if n:
-            where = "permanently deleted" if self.main.settings.permanent_delete else "moved to the Recycle Bin"
+            where = self.main.settings.where_deleted
             if QMessageBox.question(self, "Delete originals?",
                                     f"The {n} original file(s) will be {where} after their "
                                     f"outputs are saved and checked. Continue?") != QMessageBox.Yes:
@@ -1036,7 +962,7 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
         plans = []
         for e in entries:
             st = self._eff(e)
-            plans.append((e, self._kept(e), self.encode_settings(st["preset"]) if st["save_video"] and st["compress"]
+            plans.append((e, self._kept(e), self.main.settings.preset_settings(st["preset"]) if st["save_video"] and st["compress"]
                           else None, list(e.segments)))
 
         self.stop_estimate()                # a new one replaces one still running
@@ -1064,11 +990,8 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
             self.estimate_label.setText(text + ".")
 
         self.estimate_label.setText("Estimating…")
-        t = Task(work, parent=self)
-        t.done.connect(lambda r: token.cancelled or show(r))
-        t.failed.connect(lambda m: token.cancelled or self.estimate_label.setText(f"Couldn't estimate: {m}"))
-        self.tasks.append(t)
-        t.start()
+        start_task(self, work, lambda r: token.cancelled or show(r),
+                   lambda m: token.cancelled or self.estimate_label.setText(f"Couldn't estimate: {m}"))
 
     def stop_estimate(self):
         """Stop a size estimate that is still running (a new one starts, or Trimmer closes)."""
