@@ -29,12 +29,15 @@ _NAME_MERGED = re.compile(r"^Merged \d{4}-\d\d-\d\d \d\d-\d\d-\d\d to \d\d-\d\d-
 _VERB = {"trim": "trimmed", "compress": "compressed", "merge": "merged"}
 
 
+def codec_name(enc) -> str:
+    """'H.265 10-bit', 'AV1'... for an EncodeSettings."""
+    return _CODEC_NAMES.get(enc.codec, enc.codec) + (" 10-bit" if enc.uses_ten_bit else "")
+
+
 def describe_encode(enc, quality=None) -> str:
     """'H.265, q28' / 'H.264, 9.5 MB' / 'H.264, lossless' for the tag."""
-    codec = _CODEC_NAMES.get(enc.codec, enc.codec)
-    if getattr(enc, "uses_ten_bit", False):
-        codec += " 10-bit"
-    vib = f", vibrance +{enc.vibrance}%" if getattr(enc, "vibrance", 0) else ""
+    codec = codec_name(enc)
+    vib = f", vibrance +{enc.vibrance}%" if enc.vibrance else ""
     if enc.mode == "lossless":
         return f"{codec}, lossless{vib}"
     if enc.mode == "target_size":

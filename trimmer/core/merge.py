@@ -16,23 +16,18 @@ numpy (same maths, roughly 100x faster); any video extension and a few
 filename styles are accepted, with the file's modified time as a fallback.
 """
 
-import array
 import datetime as dt
 import math
 import re
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
+import numpy as np
+
 from . import ffmpeg as ff
 from .ffmpeg import CancelToken, MediaInfo
 from .util import format_hms_ms
-
-try:
-    import numpy as np
-except ImportError:          # pragma: no cover - numpy is in requirements
-    np = None
 
 LogFn = Callable[[str], None]
 
@@ -193,8 +188,8 @@ def prune_redundant_clips(session, gap_tolerance, margin=0.25):
 
 def extract_audio_samples(path: Path, start: float, duration: float, sample_rate: int,
                           cancel: CancelToken = None):
-    """Decode mono 16-bit PCM from audio track 1. Returns a numpy int array
-    (or array('h') without numpy), or None if nothing usable came out."""
+    """Decode mono 16-bit PCM from audio track 1. Returns a numpy array,
+    or None if nothing usable came out."""
     if start < 0:
         duration += start
         start = 0.0
@@ -212,13 +207,7 @@ def extract_audio_samples(path: Path, start: float, duration: float, sample_rate
     if out.returncode != 0 or not out.stdout:
         return None
     raw = out.stdout[: len(out.stdout) // 2 * 2]
-    if np is not None:
-        return np.frombuffer(raw, dtype="<i2").astype(np.float64)
-    samples = array.array("h")
-    samples.frombytes(raw)
-    if sys.byteorder == "big":
-        samples.byteswap()
-    return samples
+    return np.frombuffer(raw, dtype="<i2").astype(np.float64)
 
 
 def best_alignment(ref, window, step: int = 1):
@@ -226,38 +215,23 @@ def best_alignment(ref, window, step: int = 1):
     n = len(ref)
     if n == 0 or len(window) < n:
         return None, None
-    if np is not None:
-        ref = np.asarray(ref, dtype=np.float64)
-        win = np.asarray(window, dtype=np.float64)
-        e_ref = float(np.dot(ref, ref))
-        if e_ref == 0:
-            return None, None
-        # FFT cross-correlation for every lag, then normalise by each
-        # window position's energy (cumulative sum of squares).
-        size = 1 << int(math.ceil(math.log2(len(win) + n)))
-        corr = np.fft.irfft(np.fft.rfft(win, size) * np.conj(np.fft.rfft(ref, size)), size)
-        corr = corr[: len(win) - n + 1]
-        csum = np.concatenate(([0.0], np.cumsum(win * win)))
-        e_win = csum[n:] - csum[:-n]
-        with np.errstate(divide="ignore", invalid="ignore"):
-            score = np.where(e_win > 0, corr / np.sqrt(e_ref * np.maximum(e_win, 1e-12)), 0.0)
-        score = score[::step]
-        idx = int(np.argmax(score))
-        return idx * step, float(score[idx])
-    # Pure-Python fallback (the old implementation, ~10 ms steps).
-    best, best_idx = -2.0, None
-    sa = sum(x * x for x in ref)
-    if sa == 0:
+    ref = np.asarray(ref, dtype=np.float64)
+    win = np.asarray(window, dtype=np.float64)
+    e_ref = float(np.dot(ref, ref))
+    if e_ref == 0:
         return None, None
-    for idx in range(0, len(window) - n + 1, max(step, 80)):
-        seg = window[idx:idx + n]
-        sb = sum(y * y for y in seg)
-        if sb == 0:
-            continue
-        s = sum(x * y for x, y in zip(ref, seg)) / math.sqrt(sa * sb)
-        if s > best:
-            best, best_idx = s, idx
-    return best_idx, (best if best_idx is not None else None)
+    # FFT cross-correlation for every lag, then normalise by each
+    # window position's energy (cumulative sum of squares).
+    size = 1 << int(math.ceil(math.log2(len(win) + n)))
+    corr = np.fft.irfft(np.fft.rfft(win, size) * np.conj(np.fft.rfft(ref, size)), size)
+    corr = corr[: len(win) - n + 1]
+    csum = np.concatenate(([0.0], np.cumsum(win * win)))
+    e_win = csum[n:] - csum[:-n]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        score = np.where(e_win > 0, corr / np.sqrt(e_ref * np.maximum(e_win, 1e-12)), 0.0)
+    score = score[::step]
+    idx = int(np.argmax(score))
+    return idx * step, float(score[idx])
 
 
 def refine_overlap_with_audio(prev_clip, cur_clip, naive_overlap: float, sample_rate: int = 8000,

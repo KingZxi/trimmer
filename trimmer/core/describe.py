@@ -6,14 +6,8 @@ import re
 from pathlib import Path
 
 from . import jobs as J
-from .encode import CODECS, EncodeSettings
-
-_CODEC_NAMES = {"h264": "H.264", "h265": "H.265", "av1": "AV1"}
-
-
-def codec_name(e: EncodeSettings) -> str:
-    """"H.265 10-bit", "AV1", ..."""
-    return _CODEC_NAMES.get(e.codec, CODECS.get(e.codec, e.codec)) + (" 10-bit" if e.uses_ten_bit else "")
+from .encode import EncodeSettings
+from .tag import codec_name
 
 
 def quality_text(e: EncodeSettings, short: bool = False) -> str:

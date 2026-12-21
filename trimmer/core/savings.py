@@ -90,15 +90,6 @@ def record_late_delete(result, nbytes: int, count_kept: bool = False) -> Savings
         return s
 
 
-def set_saved(saved_bytes: int) -> Savings:
-    """Set the space saved total by hand, e.g. to count files deleted outside Trimmer."""
-    with _lock:
-        s = load()
-        s.saved_bytes = int(saved_bytes)
-        _save(s)
-        return s
-
-
 def set_totals(saved_bytes=None, reduction_bytes=None, clips=None, jobs=None, since=None) -> Savings:
     """Set any of the figures by hand (Settings > Files > Space saved > Edit)."""
     with _lock:

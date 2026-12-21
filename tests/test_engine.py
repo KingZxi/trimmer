@@ -703,7 +703,7 @@ def test_savings_recovers_from_corrupt_file_and_resets(stats):
 
 def test_savings_set_by_hand(stats):
     stats.reset()
-    s = stats.set_saved(5 * 1024 ** 3)
+    s = stats.set_totals(saved_bytes=5 * 1024 ** 3)
     assert s.saved_bytes == 5 * 1024 ** 3 and stats.load().saved_bytes == 5 * 1024 ** 3
     assert "5.0 GB" in stats.summary_text()
 

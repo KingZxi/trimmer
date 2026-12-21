@@ -14,6 +14,7 @@ from typing import Callable, List, Optional, Tuple
 
 from . import ffmpeg as ff
 from .ffmpeg import Cancelled, CancelToken, FFmpegError
+from .util import format_hms
 
 Stretch = Tuple[float, float]       # (first, last) packet time that could be read, in seconds
 
@@ -104,7 +105,7 @@ def readable_stretches(src: Path, info: ff.MediaInfo, cancel: CancelToken = None
     stretches = [first]
     while duration and stretches[-1][1] < duration - _end_slack(duration):
         stop = stretches[-1][1]
-        say(f"Looking past the damage at {_hms(stop)}", stop / duration)
+        say(f"Looking past the damage at {format_hms(stop)}", stop / duration)
         # Jump ahead 1, 2, 4, 8... seconds until reading works again.
         step, good, good_at = 1.0, None, None
         while stop + step < duration:
@@ -209,8 +210,3 @@ def write_rescued(src: Path, pieces, duration: float, out: Path, cancel: CancelT
         return ff.run_ffmpeg(["-f", "concat", "-safe", "0", "-i", str(listing), "-map", "0", "-c", "copy",
                               "-y", str(out)],
                              total or 1.0, on_progress, cancel, output_path=Path(out))
-
-
-def _hms(t: float) -> str:
-    t = int(t)
-    return f"{t // 3600}:{t % 3600 // 60:02d}:{t % 60:02d}" if t >= 3600 else f"{t // 60}:{t % 60:02d}"

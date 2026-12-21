@@ -111,12 +111,7 @@ def _merge_tag(job: MergeJob, previous: str, audio: AudioPlan, n_tracks: int, en
     ops = ["trimmed replay session" if job.options.merge_mode == "trim" else "merged (replay session)"]
     if enc is not None:
         ops.append(f"compressed ({describe_encode(enc, q)})")
-    sel = audio.selected(n_tracks)
-    if len([t for t in (audio.mix or []) if t in sel]) >= 2:
-        ops.append("mixed audio")
-    if audio.tracks is not None and len(sel) < n_tracks:
-        ops.append("removed audio tracks")
-    return build_tag(previous, ops)
+    return build_tag(previous, ops + audio.tag_words(n_tracks))
 
 
 def _check_space(folder: Path, need: int):

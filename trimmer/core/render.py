@@ -82,6 +82,25 @@ class AudioPlan:
             return list(range(n_available))
         return [t for t in self.tracks if 0 <= t < n_available]
 
+    def mixed(self, selected: List[int]) -> List[int]:
+        """Which of the selected tracks are mixed into one (none unless there are two or more)."""
+        mix = [t for t in (self.mix or []) if t in selected]
+        return mix if len(mix) >= 2 else []
+
+    def n_out(self, n_available: int) -> int:
+        """How many audio tracks the output has."""
+        selected = self.selected(n_available)
+        mix = self.mixed(selected)
+        return len(selected) + bool(mix) - (0 if self.keep_originals else len(mix))
+
+    def tag_words(self, n_available: int) -> List[str]:
+        """What this does to the sound, in the hidden Trimmer tag's words."""
+        selected = self.selected(n_available)
+        words = ["mixed audio"] if self.mixed(selected) else []
+        if self.tracks is not None and len(selected) < n_available:
+            words.append("removed audio tracks")
+        return words
+
     @property
     def needs_filter(self) -> bool:
         return bool(self.mix) or any(abs(v - 1.0) > 1e-6 for v in self.volumes.values())
@@ -358,10 +377,10 @@ def audio_mix_graph(audio: AudioPlan, selected: List[int], labels: Dict[int, str
         if abs(gain - 1.0) > 1e-6:
             parts.append(f"{labels[t]}volume={gain:.3f}[g{t}]")
             labels[t] = f"[g{t}]"
-    mix = [t for t in (audio.mix or []) if t in selected]
+    mix = audio.mixed(selected)
     outs: List[str] = []
     out_tracks: List[Optional[int]] = []
-    if len(mix) >= 2:
+    if mix:
         mix_in = []
         for t in mix:
             if audio.keep_originals:
@@ -375,7 +394,7 @@ def audio_mix_graph(audio: AudioPlan, selected: List[int], labels: Dict[int, str
         outs.append("[mixed]")
         out_tracks.append(None)
     for t in selected:
-        if len(mix) >= 2 and t in mix and not audio.keep_originals:
+        if t in mix and not audio.keep_originals:
             continue
         outs.append(labels[t])
         out_tracks.append(t)
@@ -425,14 +444,14 @@ def _maps(labels: List[str]) -> List[str]:
     return out
 
 
-def _seek_inputs(spans: List[Span]) -> List[str]:
+def _seek_inputs(spans: List[Span], decimals: int = 3) -> List[str]:
     """Each span as an input, seeked with -ss/-t (fast, and frame-accurate when re-encoding)."""
     args = []
     for s in spans:
         if s.cuts_start:
-            args += ["-ss", f"{s.start:.3f}"]
+            args += ["-ss", f"{s.start:.{decimals}f}"]
         if s.cuts_end:
-            args += ["-t", f"{s.length:.3f}"]
+            args += ["-t", f"{s.length:.{decimals}f}"]
         args += ["-i", str(s.path)]
     return args
 
@@ -676,13 +695,7 @@ def rip_audio(spans: List[Span], track: int, fmt: str, out_base: Path,
         codec = ["-c:a", "aac", "-b:a", "256k"]
     ext = rip_extension(tr, fmt)
     out_path = Path(str(out_base) + ext)
-    inputs = []
-    for s in spans:
-        if s.cuts_start:
-            inputs += ["-ss", f"{s.start:.6f}"]
-        if s.cuts_end:
-            inputs += ["-t", f"{s.length:.6f}"]
-        inputs += ["-i", str(s.path)]
+    inputs = _seek_inputs(spans, decimals=6)
     if multi:
         # Several parts: join with the concat filter (sample-exact; the
         # concat demuxer would let in extra audio before each in-point).

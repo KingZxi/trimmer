@@ -58,13 +58,7 @@ def _clip_tag(job: ClipJob, info, audio: AudioPlan, enc=None, q=None, video_only
         ops.append("trimmed")
     if enc is not None:
         ops.append(f"compressed ({describe_encode(enc, q)})")
-    if video_only:
-        ops.append("video only")
-    else:
-        if len([t for t in (audio.mix or []) if t in audio.selected(len(info.audio))]) >= 2:
-            ops.append("mixed audio")
-        if audio.tracks is not None and len(audio.selected(len(info.audio))) < len(info.audio):
-            ops.append("removed audio tracks")
+    ops += ["video only"] if video_only else audio.tag_words(len(info.audio))
     return build_tag(info.trimmer_tag, ops)
 
 
@@ -97,14 +91,6 @@ def _audio_plan(job, n_tracks) -> AudioPlan:
     vols = {int(k): float(v) for k, v in (getattr(job, "volumes", None) or {}).items()}
     return AudioPlan(tracks=job.audio_tracks, mix=job.mix_tracks, volumes=vols,
                      keep_originals=job.keep_mixed_originals)
-
-
-def _n_out_audio(plan: AudioPlan, n_avail: int) -> int:
-    sel = plan.selected(n_avail)
-    mix = [t for t in (plan.mix or []) if t in sel]
-    if len(mix) >= 2:
-        return 1 + len(sel) - (0 if plan.keep_originals else len(mix))
-    return len(sel)
 
 
 def _write_video(job: ClipJob, ctx: JobContext, info, spans: List[Span], out_dir: Path,
@@ -159,7 +145,7 @@ def _write_video(job: ClipJob, ctx: JobContext, info, spans: List[Span], out_dir
         def write(part):
             return render(spans, part, encode=enc, quality=q, audio=audio, on_progress=ctx.reporter("Encoding"),
                           cancel=ctx.cancel, size_limit=limit, log=ctx.log, tag=tag)
-        return _save(ctx, exact or claim(label), write, expected=kept, n_audio=_n_out_audio(audio, len(info.audio)),
+        return _save(ctx, exact or claim(label), write, expected=kept, n_audio=audio.n_out(len(info.audio)),
                      date_source=src, frames=(info.fps, _span_windows(spans)))
 
     def plain() -> Path:
@@ -194,7 +180,7 @@ def _write_smart(job: ClipJob, ctx, info, spans: List[Span], final: Path,
                     f"{r.stderr_tail[-400:]}")
             return None
         ctx.stage("Verifying")
-        problem = verify_output(part, sum(s.length for s in spans), True, _n_out_audio(audio, len(info.audio)))
+        problem = verify_output(part, sum(s.length for s in spans), True, audio.n_out(len(info.audio)))
         if problem:
             safe_unlink(part)
             ctx.log(f"Smart cut output failed verification ({problem}); re-encoding the trim instead.")
@@ -242,7 +228,7 @@ def _write_copy(job: ClipJob, ctx, info, spans: List[Span], final: Path, audio: 
                                ctx.cancel)
 
     return _save(ctx, final, write, expected=sum(s.length for s in spans),
-                 n_audio=_n_out_audio(audio, len(info.audio)), date_source=src,
+                 n_audio=audio.n_out(len(info.audio)), date_source=src,
                  check=starts_right if len(spans) == 1 and not whole else None,
                  gaps=(info.fps, _span_windows(spans)))
 
