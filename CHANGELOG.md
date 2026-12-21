@@ -5,6 +5,10 @@
 - A saved settings, queue or open clips file with a damaged byte in it no longer stops Trimmer from
   opening. It uses the previous copy, or starts fresh. A setting Trimmer doesn't know, such as a
   file type typed into the file by hand, goes back to its default instead of failing every job.
+- A merge that had to leave something out now says so in the Queue and keeps the originals, even with
+  Delete originals on. That's a replay that couldn't be read, or an audio track that isn't in every
+  replay. Before, it said Done and could then delete them.
+- A session with only one replay now says why nothing was saved when its name was already taken.
 
 ## 1.4.2 (2026-12-14)
 

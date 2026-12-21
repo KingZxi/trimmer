@@ -59,12 +59,15 @@ def preset_summary(encode: dict, vibrance_on: bool = True) -> str:
 
 
 def gap_note(result, short=False) -> str:
-    """The source problems a finished job reported (frame gaps it kept), in one line."""
+    """The source problems a finished job reported (frame gaps it kept, or something it had to leave
+    out), in one line. `short`: a few words, for the Notes columns."""
     w = getattr(result, "warnings", None) or []
     if not w:
         return ""
     first = w[0].split(" (", 1)[0] if short else w[0]
-    if short:
+    if short and first.startswith(J.LEFT_OUT):
+        first = "something was left out"
+    elif short and ": " in first:
         first = "source gap " + re.sub(r" with .*? at ", " at ", first.split(": ", 1)[1])
     return first + (f" (+{len(w) - 1} more)" if len(w) > 1 else "")
 

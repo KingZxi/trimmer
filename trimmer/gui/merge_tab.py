@@ -1187,7 +1187,7 @@ class MergeTab(OwnOptions, QWidget):
                 return
         plans = []
         for s, st in chosen:
-            n_tracks = min(len(c.info.audio) for c in s.clips)
+            n_tracks = max(len(c.info.audio) for c in s.clips)      # the job says if a merge can't keep one
             rips = [t for t in st["rip_tracks"] if t < n_tracks] if st["rip"] else []
             rip_video = st["rip"] and st["rip_video"]
             if not st["save_video"] and not rips and not rip_video:

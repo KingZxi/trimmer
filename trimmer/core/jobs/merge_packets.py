@@ -45,12 +45,23 @@ def _packet_session(job, ctx, session, pj: pk.PacketJoin, out_root, merged_name,
             return outputs
         out = _packet_output(job, ctx, pj, out_root, merged_name, ext, enc, audio, srcs, Path(td),
                              stage="Merging")
+        n_max = max(len(c.info.audio) for c in session.clips)
+        note_lost_tracks(ctx, session, audio.selected(n_max), min(len(p.clip.info.audio) for p in pj.pieces))
         outputs.append(out)
         if opts.generate_clip_log:
             _write_text(out.with_name(f"{out.stem} - info.txt"), _packet_log(session, pj, None, False)
                         + _gap_section(ctx.warnings[mark:]))
         _log_splices_packets(ctx, pj)
         return outputs
+
+
+def note_lost_tracks(ctx, session, wanted: List[int], n_kept: int):
+    """Say so when a merge has only the first n_kept audio tracks, and a wanted one after them is in
+    some of the replays: joining packets needs every track in every replay."""
+    lost = [t for t in wanted if t >= n_kept and any(t < len(c.info.audio) for c in session.clips)]
+    if lost:
+        ctx.leave_out(f"audio track{'s' if len(lost) > 1 else ''} {', '.join(str(t + 1) for t in lost)} of session "
+                      f"{session.name}, because not every replay has {'them' if len(lost) > 1 else 'it'}")
 
 
 def _packet_output(job, ctx, pj: pk.PacketJoin, folder: Path, stem: str, ext: str, enc, audio: AudioPlan,

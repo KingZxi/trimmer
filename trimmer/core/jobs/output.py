@@ -215,10 +215,11 @@ def _keep_smaller(ctx, rule: _SizeRule, compressed: Callable[[Optional[int]], ob
 
 
 def _keep_note(ctx, res: JobResult, sources: List[Path]):
-    """An output was skipped (its name was taken), so not everything asked for
-    was saved here and checked: the originals stay."""
-    msg = (f"Original{'s' if len(sources) > 1 else ''} kept ({', '.join(Path(s).name for s in sources)}): "
-           f"not every output was saved, because a file with its name already existed.")
+    """An output was skipped (its name was taken) or something was left out of it, so not everything
+    asked for was saved here and checked: the originals stay."""
+    why = ("not everything in them is in the output" if ctx.left_out else
+           "not every output was saved, because a file with its name already existed")
+    msg = f"Original{'s' if len(sources) > 1 else ''} kept ({', '.join(Path(s).name for s in sources)}): {why}."
     ctx.log(msg)
     res.messages.append(msg)
 

@@ -17,7 +17,7 @@ from ..tag import build_tag
 from ..util import sanitize_filename
 from .clip_job import _write_rip, run_clip_job
 from .merge_fallback import _fallback_session
-from .merge_packets import _packet_session
+from .merge_packets import _packet_session, note_lost_tracks
 from .model import VIDEO_ONLY, ClipJob, JobContext, JobResult, MergeJob, _Skip
 from .output import _check_space, _claim, _delete_sources, _keep_note, _out_dir, _save, _write_text
 
@@ -34,6 +34,8 @@ def run_merge_job(job: MergeJob, ctx: JobContext) -> JobResult:
     clips, skipped = mg.load_clips(paths, mopts, ctx.log, ctx.cancel)
     if not clips:
         raise FFmpegError("None of the clips could be read.")
+    for p in skipped:
+        ctx.leave_out(f"{p.name} couldn't be read as a video")
     res.in_bytes = sum(c.info.size for c in clips)
     res.source_count = len(clips)
     out_root = _out_dir(job, clips[0].path)
@@ -45,7 +47,7 @@ def run_merge_job(job: MergeJob, ctx: JobContext) -> JobResult:
     for si, session in enumerate(sessions, 1):
         ctx.cancel.check()
         ctx.log(f"Session {si}: {len(session.clips)} clip(s), {session.name}")
-        skips_before = len(ctx.skipped)
+        lost_before = len(ctx.skipped) + len(ctx.left_out)
         made = []
         try:
             name = job.output_name.strip()
@@ -56,8 +58,11 @@ def run_merge_job(job: MergeJob, ctx: JobContext) -> JobResult:
         except _Skip as e:
             ctx.log(str(e))
             res.messages.append(str(e))
-        whole = made and len(ctx.skipped) == skips_before
+        # A replay that couldn't be read may belong to any of the sessions, so then none is complete.
+        whole = made and not skipped and len(ctx.skipped) + len(ctx.left_out) == lost_before
         (complete if whole else incomplete).extend(c.path for c in session.clips)
+    res.messages += ctx.left_out
+    ctx.warnings += ctx.left_out
     res.outputs = [str(p) for p in outputs]
     res.out_bytes = sum(p.stat().st_size for p in outputs if p.exists())
     if not outputs:
@@ -110,13 +115,14 @@ def _run_session(job: MergeJob, ctx: JobContext, session: mg.SessionPlan, out_ro
             d.mkdir(parents=True, exist_ok=True)
             cj.options.output_dir = str(d)
         r = run_clip_job(cj, ctx)
+        res.messages += r.messages
         return [Path(p) for p in r.outputs]
 
     outputs = []
     if job.make_video:
         outputs = _build_session(job, ctx, session, out_root, merged_name, folder_name)
     if job.rip_audio_tracks or job.rip_video:
-        outputs += _rip_session(job, ctx, session, out_root, merged_name, folder_name, outputs)
+        outputs += _rip_session(job, ctx, session, out_root, res, merged_name, folder_name, outputs)
     return outputs
 
 
@@ -142,8 +148,8 @@ def _build_session(job, ctx, session: mg.SessionPlan, out_root, merged_name, fol
     return _fallback_session(job, ctx, session, out_root, merged_name, folder_name, enc, audio)
 
 
-def _rip_session(job: MergeJob, ctx: JobContext, session: mg.SessionPlan, out_root: Path, merged_name: str,
-                 folder_name: str, built: List[Path]) -> List[Path]:
+def _rip_session(job: MergeJob, ctx: JobContext, session: mg.SessionPlan, out_root: Path, res: JobResult,
+                 merged_name: str, folder_name: str, built: List[Path]) -> List[Path]:
     """Audio and video-only rips of a multi-clip session: one set per merged
     video, or per trimmed clip. They come from the real outputs when those
     still hold every track untouched, else from a lossless copy of the join."""
@@ -159,6 +165,7 @@ def _rip_session(job: MergeJob, ctx: JobContext, session: mg.SessionPlan, out_ro
             ctx.log(f"Saved {outputs[-1].name}")
         except _Skip as e:
             ctx.log(str(e))
+            res.messages.append(str(e))
 
     def rip_unit(path: Path, d: Path, stem: str):
         ctx.cancel.check()
@@ -166,6 +173,8 @@ def _rip_session(job: MergeJob, ctx: JobContext, session: mg.SessionPlan, out_ro
         span = Span(path, info, 0.0, None)
         for t in job.rip_audio_tracks:
             if t >= len(info.audio):
+                if opts.merge_mode != "trim":
+                    note_lost_tracks(ctx, session, [t], len(info.audio))
                 continue
             tr = info.audio[t]
             name = sanitize_filename(f"{stem} - Track {t + 1}" + (f" ({tr.title})" if tr.title else ""))
@@ -195,7 +204,9 @@ def _rip_session(job: MergeJob, ctx: JobContext, session: mg.SessionPlan, out_ro
         plain = replace(job, compress=False, audio_tracks=None, mix_tracks=None, make_video=True,
                         rip_audio_tracks=[], rip_video=False,
                         options=replace(opts, generate_clip_log=want_log, delete_originals=False))
+        already = len(ctx.left_out)
         made = _build_session(plain, ctx, session, Path(td), merged_name, folder_name)
+        del ctx.left_out[already:]      # it holds every track; rip_unit notes the ones asked for
         dest.mkdir(parents=True, exist_ok=True)
         for p in made:
             rip_unit(p, dest, p.stem)

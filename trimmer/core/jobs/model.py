@@ -11,6 +11,7 @@ from ..ffmpeg import CancelToken, Progress
 
 VIDEO_ONLY = " - video only"      # name extra of the video-only rip
 NOT_COMPRESSED = " (NOT COMPRESSED)"    # kept uncompressed because compressing made it bigger
+LEFT_OUT = "Left out: "                 # starts the note about footage or sound that isn't in the output
 
 
 # Used when a cut must be frame-exact but the user didn't ask to compress:
@@ -166,10 +167,19 @@ class JobContext:
         self.release: Callable[[List[Path]], None] = lambda paths: None
         self.skipped: List[str] = []      # outputs skipped by the name-clash policy
         self.warnings: List[str] = []     # source problems reported, not failed (frame gaps)
+        self.left_out: List[str] = []     # parts of the sources that aren't in any output (leave_out)
         self._sticky = None
 
     def stage(self, text: str):
         self.progress(text, Progress(None, 0, None, None, None))
+
+    def leave_out(self, what: str):
+        """Something in the sources didn't make it into the outputs. The job still finishes, but says so,
+        and keeps the originals it concerns."""
+        note = f"{LEFT_OUT}{what}"
+        if note not in self.left_out:
+            self.log(note)
+            self.left_out.append(note)
 
     def reporter(self, text: str):
         return lambda p: self.progress(text, p)

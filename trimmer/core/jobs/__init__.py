@@ -23,12 +23,13 @@ by default) after every output of the job has been verified.
 from .checks import SourceGap, check_copy_trim, check_frames, decoded_gaps, frame_gaps, source_gaps
 from .clip_job import run_clip_job
 from .merge_job import run_merge_job, session_names
-from .model import (EXACT_SETTINGS, NOT_COMPRESSED, VIDEO_ONLY, ClipJob, JobContext, JobOptions, JobResult, MergeJob,
-                    job_from_dict, job_to_dict)
+from .model import (EXACT_SETTINGS, LEFT_OUT, NOT_COMPRESSED, VIDEO_ONLY, ClipJob, JobContext, JobOptions, JobResult,
+                    MergeJob, job_from_dict, job_to_dict)
 from .run import analyse_job, analysis_source, needs_analysis, run_job
 
 __all__ = [
-    "EXACT_SETTINGS", "NOT_COMPRESSED", "VIDEO_ONLY", "ClipJob", "JobContext", "JobOptions", "JobResult", "MergeJob",
+    "EXACT_SETTINGS", "LEFT_OUT", "NOT_COMPRESSED", "VIDEO_ONLY", "ClipJob", "JobContext", "JobOptions", "JobResult",
+    "MergeJob",
     "SourceGap", "analyse_job", "analysis_source", "check_copy_trim", "check_frames", "decoded_gaps", "frame_gaps",
     "job_from_dict", "job_to_dict", "needs_analysis", "run_clip_job", "run_job", "run_merge_job", "session_names",
     "source_gaps",
