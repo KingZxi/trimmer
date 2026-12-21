@@ -56,11 +56,11 @@ class VideoProps:
     rotation: int = 0           # a phone held upright: shown turned by this many degrees
 
 
-def video_props(path: Path) -> VideoProps:
+def video_props(path: Path, cancel: CancelToken = None) -> VideoProps:
     out = ff.run_quiet([ff.ffprobe_bin(), "-v", "error", "-select_streams", "v:0", "-show_entries",
                         "stream=codec_name,profile,level,pix_fmt,codec_tag_string,color_range,"
                         "color_space,color_primaries,color_transfer:stream_side_data=rotation", "-of", "json",
-                        str(path)])
+                        str(path)], cancel=cancel)
     try:
         s = (json.loads(out.stdout).get("streams") or [{}])[0]
     except (json.JSONDecodeError, IndexError):
@@ -127,21 +127,12 @@ def head_codec_args(props: VideoProps) -> List[str]:
     return args
 
 
-def _packets(path: Path, a: float, b: Optional[float]) -> List[tuple]:
+def _packets(path: Path, a: float, b: Optional[float], cancel: CancelToken = None) -> List[tuple]:
     """(presentation time, is keyframe) for video packets in roughly [a, b],
     sorted by time."""
     end = f"{b + 3:.3f}" if b is not None else ""
-    out = ff.run_quiet([ff.ffprobe_bin(), "-v", "error", "-select_streams", "v:0",
-                        "-read_intervals", f"{max(0.0, a - 3):.3f}%{end}",
-                        "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", str(path)])
-    rows = []
-    for line in out.stdout.splitlines():
-        parts = line.strip().split(",")
-        try:
-            rows.append((float(parts[0]), "K" in parts[1]))
-        except (ValueError, IndexError):
-            pass
-    return sorted(rows)
+    rows = ff.packet_rows(path, "v:0", "pts_time,flags", ("-read_intervals", f"{max(0.0, a - 3):.3f}%{end}"), cancel)
+    return sorted((t, "K" in flags) for t, flags in rows if t == t)
 
 
 @dataclass
@@ -152,7 +143,7 @@ class Piece:
     frames: int                # frames in the piece
 
 
-def plan_span(span: Span) -> List[Piece]:
+def plan_span(span: Span, cancel: CancelToken = None) -> List[Piece]:
     """Split a span into: re-encoded frames from the cut to the first
     keyframe, an untouched copy from there to the last keyframe before the
     end, and re-encoded frames from that keyframe to the end. A span that
@@ -162,7 +153,7 @@ def plan_span(span: Span) -> List[Piece]:
     off = span.info.start_time
     s, stop = span.start + off, span.stop + off
     to_eof = span.end is None
-    rows = _packets(span.path, s, None if to_eof else stop)
+    rows = _packets(span.path, s, None if to_eof else stop, cancel)
     frames = [t for t, _ in rows if s - EPS <= t and (to_eof or t < stop - EPS)]
     if not frames:
         raise SmartCutError("couldn't find the frames at the cut")
@@ -232,9 +223,9 @@ def verify_seams(out: Path, src: Path, seams: List[tuple], cancel: CancelToken =
     return None
 
 
-def count_frames(path: Path) -> int:
+def count_frames(path: Path, cancel: CancelToken = None) -> int:
     out = ff.run_quiet([ff.ffprobe_bin(), "-v", "error", "-select_streams", "v:0", "-count_packets",
-                        "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(path)])
+                        "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(path)], cancel=cancel)
     try:
         return int(out.stdout.strip().strip(","))
     except ValueError:
@@ -250,7 +241,7 @@ def smart_render(spans: List[Span], out_path: Path, audio: AudioPlan, *, mixed_l
     out_path = Path(out_path)
     src = spans[0].path
     info = spans[0].info
-    props = video_props(src)
+    props = video_props(src, cancel)
     reason = unsupported_reason(info, props)
     if reason:
         raise SmartCutError(reason)
@@ -258,7 +249,7 @@ def smart_render(spans: List[Span], out_path: Path, audio: AudioPlan, *, mixed_l
     total = sum(s.length for s in spans)
     bsf = _ANNEXB[props.codec]
 
-    plans = [plan_span(s) for s in spans]
+    plans = [plan_span(s, cancel) for s in spans]
     encoded = sum(p.end - p.start for pl in plans for p in pl if p.kind == "encode")
     cuts = sum(1 for pl in plans for p in pl if p.kind == "encode")
     log(f"Smart cut: re-encoding {encoded:.2f}s at {cuts} cut(s), copying the other "
@@ -359,7 +350,7 @@ def smart_render(spans: List[Span], out_path: Path, audio: AudioPlan, *, mixed_l
         if not r.ok:
             return r
 
-    got = count_frames(out_path)
+    got = count_frames(out_path, cancel)
     problem = (None if got == n_frames else f"the output has {got} frames, {n_frames} were expected") \
         or verify_seams(out_path, src, seams, cancel, info.start_time)
     if problem:

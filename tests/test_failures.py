@@ -13,7 +13,7 @@ from trimmer.core import ffmpeg as ff
 from trimmer.core import smartcut
 from trimmer.core.encode import EncodeSettings
 from trimmer.core.ffmpeg import Cancelled
-from trimmer.core.jobs import ClipJob, output, run_job
+from trimmer.core.jobs import ClipJob, MergeJob, output, run_job
 
 
 @pytest.mark.parametrize("stderr, meaning", [
@@ -121,3 +121,25 @@ def test_a_short_trim_doesnt_need_room_for_the_whole_recording(work, monkeypatch
     room[0] = int(size * 0.3)
     r = run_job(ClipJob(str(src), segments=[(2.0, 5.0)], options=opts(out)), ctx()[0])
     assert r.status == "failed" and "Not enough free space" in r.messages[0], r.messages
+
+
+@pytest.mark.parametrize("kind", ["smart cut", "copy", "exact merge"])
+def test_every_read_of_a_whole_file_can_be_cancelled(work, monkeypatch, kind):
+    """Reading all packets of a long recording takes a while: Cancel and Pause have to reach it."""
+    real, reads = ff._run, []
+
+    def run(cmd, *a, cancel=None, **k):
+        if any("packet" in str(x) or "framemd5" in str(x) for x in cmd):
+            reads.append((cancel, cmd))
+        return real(cmd, *a, cancel=cancel, **k)
+    monkeypatch.setattr(ff, "_run", run)
+    out = fresh(work, "out_reads")
+    if kind == "exact merge":
+        job = MergeJob([str(p) for p in fx.shared_replays(work / "shared")[:3]], options=opts(out))
+    else:
+        job = ClipJob(str(fx.single_clip(work / "single")), segments=[(1.1, 5.5), (9.25, 14.0)],
+                      options=opts(out, exact_cuts=kind == "smart cut"))
+    c, logs = ctx()
+    assert run_job(job, c).status == "done", logs
+    assert len(reads) > 3 and all(cancel is c.cancel for cancel, _ in reads), \
+        [cmd for cancel, cmd in reads if cancel is None]

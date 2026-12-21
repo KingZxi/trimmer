@@ -214,9 +214,9 @@ def _write_smart(job: ClipJob, ctx, info, spans: List[Span], final: Path,
 def _snap(ctx, spans: List[Span]):
     """Move each start back to its keyframe (a stream copy starts there anyway).
     Mutates spans, so the caller sees where the video really starts."""
-    for note in snap_spans_to_keyframes(spans):
+    for note in snap_spans_to_keyframes(spans, ctx.cancel):
         ctx.log(note)
-    mark_picture_ends(spans)
+    mark_picture_ends(spans, ctx.cancel)
 
 
 def _write_copy(job: ClipJob, ctx, info, spans: List[Span], final: Path, audio: AudioPlan,

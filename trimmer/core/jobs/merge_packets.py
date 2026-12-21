@@ -96,9 +96,9 @@ def _packet_output(job, ctx, pj: pk.PacketJoin, folder: Path, stem: str, ext: st
 
         def nothing_lost(part):
             """Every source packet is in the output, once and in order."""
-            problem = pk.compare(pj.expected_video(), pk.read_packets(part, "video").hashes, "video")
+            problem = pk.compare(pj.expected_video(), pk.read_packets(part, "video", ctx.cancel).hashes, "video")
             if not problem and a_in and 0 in selected and selected[0] == 0:
-                problem = pk.compare(pj.expected_audio(), pk.read_packets(part, "audio").hashes, "audio")
+                problem = pk.compare(pj.expected_audio(), pk.read_packets(part, "audio", ctx.cancel).hashes, "audio")
             if not problem:
                 ctx.log("Nothing-lost check passed: every source frame is in the output exactly once.")
             return problem

@@ -488,38 +488,50 @@ def probe(path, use_cache: bool = True) -> MediaInfo:
     return info
 
 
-def keyframe_times(path, around: float = None, window: float = 15.0) -> List[float]:
+def _seconds(text: str) -> float:
+    try:
+        return float(text)
+    except ValueError:
+        return float("nan")                 # N/A
+
+
+def packet_rows(path, stream: str, fields: str, options=(), cancel: CancelToken = None) -> List[tuple]:
+    """These fields of every packet of `stream` ("v:0"...), in the file's order. No decoding.
+
+    `fields` are ffprobe's packet entries, in ffprobe's own order (pts_time, dts_time, duration_time,
+    flags, data_hash). Times come as seconds, not a number (nan) where the file has none; the rest is
+    text. `options` are further ffprobe options, such as a -read_intervals."""
+    names = fields.split(",")
+    out = run_quiet([ffprobe_bin(), "-v", "error", *options, "-select_streams", stream, "-show_entries",
+                     f"packet={fields}", "-of", "csv=p=0", str(path)], cancel=cancel)
+    rows = []
+    for line in out.stdout.splitlines():
+        parts = line.strip().split(",")
+        if len(parts) >= len(names):
+            rows.append(tuple(_seconds(p) if n.endswith("_time") else p for n, p in zip(names, parts)))
+    return rows
+
+
+def keyframe_times(path, around: float = None, window: float = 15.0, cancel: CancelToken = None) -> List[float]:
     """Video keyframe timestamps (seconds), near `around` or for the whole
     file. Only keyframes can start a stream-copied file, so lossless cuts
     have to land on one of these."""
-    cmd = [ffprobe_bin(), "-v", "error", "-select_streams", "v:0"]
-    if around is not None:
-        start = max(0.0, around - window)
-        cmd += ["-read_intervals", f"{start:.3f}%{around + window:.3f}"]
-    cmd += ["-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", str(path)]
+    near = () if around is None else ("-read_intervals", f"{max(0.0, around - window):.3f}%{around + window:.3f}")
     try:
-        out = run_quiet(cmd)
+        rows = packet_rows(path, "v:0", "pts_time,flags", near, cancel)
     except FileNotFoundError:
         return []
-    times = []
-    for line in out.stdout.splitlines():
-        parts = line.strip().split(",")
-        if len(parts) >= 2 and "K" in parts[1]:
-            try:
-                times.append(float(parts[0]))
-            except ValueError:
-                pass
-    return sorted(times)
+    return sorted(t for t, flags in rows if "K" in flags and t == t)
 
 
-def copy_picture_end(path, inpoint: Optional[float], outpoint: float, start_time: float = 0.0) -> Optional[float]:
+def copy_picture_end(path, inpoint: Optional[float], outpoint: float, start_time: float = 0.0,
+                     cancel: CancelToken = None) -> Optional[float]:
     """Where the pictures a stream copy keeps really stop when the concat demuxer cuts `path` from
     `inpoint` (None: from the file's start, `start_time`) to `outpoint`, in the file's own times
     (None if unknown). The demuxer stops at the first packet decoded at or after the outpoint, and
     with B-frames the packets decoded before it show up to a few pictures past it. Read through
     the demuxer itself, so whatever it does, this matches."""
-    import tempfile as _tempfile
-    fd, name = _tempfile.mkstemp(prefix="trimmer_end_", suffix=".ffconcat")
+    fd, name = tempfile.mkstemp(prefix="trimmer_end_", suffix=".ffconcat")
     os.close(fd)
     listing = Path(name)
     first = inpoint if inpoint is not None else start_time
@@ -531,22 +543,12 @@ def copy_picture_end(path, inpoint: Optional[float], outpoint: float, start_time
             lines.append(f"inpoint {inpoint:.6f}")
         lines.append(f"outpoint {outpoint:.6f}")
         listing.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        out = run_quiet([ffprobe_bin(), "-v", "error", "-f", "concat", "-safe", "0", "-select_streams", "v:0",
-                         "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(listing)])
+        rows = packet_rows(listing, "v:0", "pts_time", ("-f", "concat", "-safe", "0"), cancel)
     except (FileNotFoundError, OSError):
         return None
     finally:
-        try:
-            listing.unlink()
-        except OSError:
-            pass
-    times = []
-    for line in out.stdout.splitlines():
-        try:
-            times.append(float(line.strip().strip(",")))
-        except ValueError:
-            pass
-    times = sorted(set(times))
+        safe_unlink(listing)
+    times = sorted({t for t, in rows if t == t})
     if len(times) < 2:
         return None
     # One picture's length from the gaps between them: MKV rounds packet durations to whole
@@ -555,8 +557,8 @@ def copy_picture_end(path, inpoint: Optional[float], outpoint: float, start_time
     return first + times[-1] + steps[len(steps) // 2]
 
 
-def keyframe_at_or_before(path, t: float) -> Optional[float]:
-    kfs = keyframe_times(path, around=t)
+def keyframe_at_or_before(path, t: float, cancel: CancelToken = None) -> Optional[float]:
+    kfs = keyframe_times(path, around=t, cancel=cancel)
     before = [k for k in kfs if k <= t + 0.001]
     return before[-1] if before else None
 

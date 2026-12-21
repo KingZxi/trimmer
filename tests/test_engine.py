@@ -550,13 +550,14 @@ def test_smart_cut_is_frame_exact_and_keeps_original_frames(work):
     info = ff.probe(f, use_cache=False)
     assert abs(info.duration - 7.4) < 0.02, info.duration
     assert [a.title for a in info.audio] == ["Mic", "Desktop"]
-    # Between the first and last keyframe inside the cut (6.08-12.08 s; the
-    # clip's video starts at 0.08 s) the pictures are the source's own.
+    # Between the first and last keyframe inside the cut (6-12 s) the pictures are the source's own.
+    # Frame times come from the source: some ffmpeg versions start its video a frame later.
+    pts = pk.read_pts(src)
+    first = next(i for i, t in enumerate(pts) if t >= ff.probe(src).start_time + 5.3 - 0.0015)
     got, full = _decoded(f), _decoded(src)
     assert len(got) == 222                         # 7.4 s at 30 fps, nothing extra
-    first = full.index(got[40]) - 40               # source frame where the output starts
-    assert first == 157                            # 5.313 s: the first frame at or after 5.3 s
-    assert got[23:23 + 180] == full[180:360]
+    head = 180 - first                             # re-encoded frames before the keyframe at frame 180
+    assert 0 < head < 30 and got[head:head + 180] == full[180:360]
     # And the copied packets themselves are the original bytes.
     a, b = pk.read_packets(src, "video"), pk.read_packets(f, "video")
     assert sum(1 for h in b.hashes if h in set(a.hashes)) >= 170

@@ -48,23 +48,9 @@ _packet_cache: Dict[tuple, PacketList] = {}
 
 
 def _probe_packets(path: Path, stream: str, with_hash: bool, cancel: CancelToken = None):
-    entries = "packet=pts_time,dts_time,flags" + (",data_hash" if with_hash else "")
-    cmd = [ff.ffprobe_bin(), "-v", "error", "-select_streams", stream, "-show_entries", entries]
-    if with_hash:
-        cmd += ["-show_data_hash", "md5"]
-    cmd += ["-of", "csv=p=0", str(path)]
-    rows = []
-    for line in ff.run_quiet(cmd, cancel=cancel).stdout.splitlines():
-        parts = line.strip().split(",")
-        if len(parts) < 3:
-            continue
-        try:
-            pts = float(parts[0]) if parts[0] not in ("", "N/A") else float("nan")
-            dts = float(parts[1]) if parts[1] not in ("", "N/A") else pts
-        except ValueError:
-            continue
-        rows.append((pts, dts, "K" in parts[2], parts[3] if with_hash and len(parts) > 3 else ""))
-    return rows
+    rows = ff.packet_rows(path, stream, "pts_time,dts_time,flags" + (",data_hash" if with_hash else ""),
+                          ("-show_data_hash", "md5") if with_hash else (), cancel)
+    return [(pts, dts if dts == dts else pts, "K" in flags, *hashed) for pts, dts, flags, *hashed in rows]
 
 
 def _video_hashes(path: Path, codec: str, cancel: CancelToken = None) -> List[str]:
@@ -102,7 +88,7 @@ def read_packets(path, kind: str = "video", cancel: CancelToken = None) -> Packe
     else:
         rows = _probe_packets(path, "a:0", with_hash=True, cancel=cancel)
         hashes = [r[3] for r in rows]
-    for (pts, dts, k, _), h in zip(rows, hashes):
+    for (pts, dts, k, *_), h in zip(rows, hashes):
         pl.hashes.append(h)
         pl.pts.append(pts)
         pl.dts.append(dts)
@@ -122,7 +108,9 @@ def read_pts(path, cancel: CancelToken = None) -> List[float]:
     if key not in _pts_cache:
         if cancel:
             cancel.check()
-        _pts_cache[key] = sorted(r[0] for r in _probe_packets(path, "v:0", with_hash=False) if r[0] == r[0])
+        seen = _packet_cache.get((key[0], "video") + key[1:])       # already read for its fingerprints?
+        pts = seen.pts if seen else [r[0] for r in _probe_packets(path, "v:0", with_hash=False, cancel=cancel)]
+        _pts_cache[key] = sorted(t for t in pts if t == t)
     return _pts_cache[key]
 
 

@@ -27,6 +27,8 @@
   showed the same picture again or skipped one.
 - The Play button of the preview goes back to Play when a clip has played to its end, or another one is
   opened.
+- Cancel and Pause now also reach the checks that read a whole long file, and a merge that is
+  compressed no longer reads its replays twice for them.
 
 ## 1.4.2 (2026-12-14)
 

@@ -138,33 +138,16 @@ def _ffconcat(spans: List[Span], tmpdir: Path, with_outpoint: bool = True) -> Pa
     return path
 
 
-def _audio_packets(path: Path) -> List[tuple]:
+def _audio_packets(path: Path, cancel: CancelToken = None) -> List[tuple]:
     """(pts, duration) of the first audio stream's packets, by time."""
-    out = ff.run_quiet([ff.ffprobe_bin(), "-v", "error", "-select_streams", "a:0", "-show_entries",
-                        "packet=pts_time,duration_time", "-of", "csv=p=0", str(path)])
-    rows = []
-    for line in out.stdout.splitlines():
-        parts = line.strip().strip(",").split(",")
-        try:
-            rows.append((float(parts[0]), float(parts[1])))
-        except (ValueError, IndexError):
-            pass
-    return sorted(rows)
+    rows = ff.packet_rows(path, "a:0", "pts_time,duration_time", cancel=cancel)
+    return sorted((t, d) for t, d in rows if t == t and d == d)
 
 
-def _video_end(path: Path) -> Optional[float]:
+def _video_end(path: Path, cancel: CancelToken = None) -> Optional[float]:
     """When the last picture of a file ends (packet time), None without video."""
-    out = ff.run_quiet([ff.ffprobe_bin(), "-v", "error", "-select_streams", "v:0", "-show_entries",
-                        "packet=pts_time,duration_time", "-of", "csv=p=0", str(path)])
-    end = None
-    for line in out.stdout.splitlines():
-        parts = line.strip().strip(",").split(",")
-        try:
-            t = float(parts[0]) + float(parts[1])
-        except (ValueError, IndexError):
-            continue
-        end = t if end is None else max(end, t)
-    return end
+    rows = ff.packet_rows(path, "v:0", "pts_time,duration_time", cancel=cancel)
+    return max((t + d for t, d in rows if t == t and d == d), default=None)
 
 
 def cut_audio_copy(ranges: List[tuple], tmpdir: Path, cancel: CancelToken = None, lead_out: list = None) -> Path:
@@ -189,9 +172,9 @@ def cut_audio_copy(ranges: List[tuple], tmpdir: Path, cancel: CancelToken = None
             # A part running to the end of its file (a merge) is followed by
             # another, so its sound has to stop with its picture too, or the
             # difference carries on into every later part.
-            stop = _video_end(src)
+            stop = _video_end(src, cancel)
         if src not in cache:
-            cache[src] = _audio_packets(src)
+            cache[src] = _audio_packets(src, cancel)
         packets = cache[src]
         if not packets:
             raise ff.FFmpegError(f"couldn't read the audio packets of {Path(src).name}")
@@ -228,20 +211,21 @@ def cut_audio_copy(ranges: List[tuple], tmpdir: Path, cancel: CancelToken = None
             raise ff.failure("Cutting the audio failed", r)
         lines.append(ff.concat_file(piece))
         if i == 0 and lead_out is not None:
-            lead_out.append(_concat_lead(piece, first - start))
+            lead_out.append(_concat_lead(piece, first - start, cancel))
     path = tmpdir / "audio.ffconcat"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
 
 
-def _concat_lead(piece: Path, wanted: float) -> float:
+def _concat_lead(piece: Path, wanted: float, cancel: CancelToken = None) -> float:
     """How far to delay the joined audio so its first packet plays `wanted` seconds after the
     picture's first frame. The concat demuxer starts each file at its start time, which needn't be
     its first packet: newer ffmpeg builds carry the source's 1024-sample AAC priming onto the cut
     piece, so the .mka starts 21 ms after its first packet and the sound came out 21 ms early.
     Measured rather than assumed, so it holds for any ffmpeg version."""
     out = ff.run_quiet([ff.ffprobe_bin(), "-v", "error", "-select_streams", "a:0", "-show_entries",
-                        "packet=pts_time:format=start_time", "-read_intervals", "%+#1", "-of", "json", str(piece)])
+                        "packet=pts_time:format=start_time", "-read_intervals", "%+#1", "-of", "json", str(piece)],
+                       cancel=cancel)
     try:
         d = json.loads(out.stdout)
         pkt = float(d["packets"][0]["pts_time"])
@@ -259,7 +243,7 @@ def copy_compatible(spans: List[Span]) -> Optional[str]:
     return None
 
 
-def snap_spans_to_keyframes(spans: List[Span], never_lose: bool = True) -> List[str]:
+def snap_spans_to_keyframes(spans: List[Span], cancel: CancelToken = None) -> List[str]:
     """For stream copy, move each span's start back to the keyframe at or
     before it (so nothing the user wanted is lost). Mutates spans; returns notes."""
     notes = []
@@ -267,7 +251,7 @@ def snap_spans_to_keyframes(spans: List[Span], never_lose: bool = True) -> List[
         if not s.cuts_start:
             continue
         st = s.info.start_time        # keyframe times are the file's own, spans count from its start
-        kf = ff.keyframe_at_or_before(s.path, s.start + st)
+        kf = ff.keyframe_at_or_before(s.path, s.start + st, cancel)
         kf = 0.0 if kf is None else max(0.0, kf - st)
         if s.start - kf > 0.01:
             notes.append(f"{s.path.name}: start moved back {s.start - kf:.2f}s to a keyframe "
@@ -276,7 +260,7 @@ def snap_spans_to_keyframes(spans: List[Span], never_lose: bool = True) -> List[
     return notes
 
 
-def mark_picture_ends(spans: List[Span]) -> None:
+def mark_picture_ends(spans: List[Span], cancel: CancelToken = None) -> None:
     """For a stream copy of several parts: set shown_end on each part followed by another.
 
     A copy can only stop a part between packets in decoding order, and with B-frames the last
@@ -287,7 +271,7 @@ def mark_picture_ends(spans: List[Span]) -> None:
     for s in spans[:-1]:
         if s.cuts_end:
             st = s.info.start_time
-            end = ff.copy_picture_end(s.path, s.start + st if s.cuts_start else None, s.end + st, st)
+            end = ff.copy_picture_end(s.path, s.start + st if s.cuts_start else None, s.end + st, st, cancel)
             if end is not None and end - st > s.end + EPS:
                 s.shown_end = end - st
 
