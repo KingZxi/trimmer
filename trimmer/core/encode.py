@@ -10,6 +10,7 @@ fps caps, keyframe interval.
 
 import json
 import math
+import os
 import re
 import tempfile
 from dataclasses import dataclass, asdict, field, replace
@@ -491,18 +492,22 @@ def build_reference(src: Path, duration: float, tmp: Path, cancel=None,
     return ref, sum(l for _, l in windows)
 
 
-def _encode_kbps(ref: Path, length: float, vargs: List[str], tmp: Path, name: str, cancel) -> float:
-    out = tmp / name
+def _encode_sample(ref: Path, length: float, vargs: List[str], out: Path, cancel) -> float:
+    """Encode the reference's picture to `out` with these encoder arguments. Returns its kbps."""
     ff.run_checked(["-i", str(ref), "-an"] + vargs + ["-loglevel", "error", "-y", str(out)], cancel=cancel)
     size = out.stat().st_size if out.exists() else 0
-    ff.safe_unlink(out)
     return size * 8 / max(length, 0.1) / 1000
 
 
-def _codec_offset(settings: EncodeSettings) -> int:
-    # H.265 needs a numerically higher CRF than H.264 for the same look;
-    # SVT-AV1's scale runs to 63, roughly +10 from x264's.
-    return {"h264": 0, "h265": 5, "av1": 10}[settings.codec]
+def _encode_kbps(ref: Path, length: float, vargs: List[str], tmp: Path, name: str, cancel) -> float:
+    kbps = _encode_sample(ref, length, vargs, tmp / name, cancel)
+    ff.safe_unlink(tmp / name)
+    return kbps
+
+
+# H.265 needs a numerically higher CRF than H.264 for the same look; SVT-AV1's scale runs to 63,
+# roughly +10 from x264's.
+_CRF_OFFSET = {"h264": 0, "h265": 5, "av1": 10}
 
 
 def estimate_crf_heuristic(src: Path, info: MediaInfo, settings: EncodeSettings,
@@ -522,7 +527,7 @@ def estimate_crf_heuristic(src: Path, info: MediaInfo, settings: EncodeSettings,
     frac = (math.log10(k) - math.log10(a_lo_k)) / (math.log10(a_hi_k) - math.log10(a_lo_k))
     baseline = a_lo_c - (a_lo_c - a_hi_c) * frac
     adjustment = max(-6.0, min(4.0, (ratio - 3.0) * 2.2))
-    off = _codec_offset(settings)
+    off = _CRF_OFFSET[settings.codec]
     crf = baseline + adjustment + off
     return int(round(max(15 + off, min(34 + off, crf))))
 
@@ -565,13 +570,17 @@ def predict_size(src: Path, info: MediaInfo, settings: EncodeSettings, quality: 
     return int((kbps + akbps) * 1000 / 8 * seconds * 1.01)
 
 
+# libvmaf uses one processor core unless told otherwise. More change how long it takes, never the score.
+_VMAF_THREADS = min(8, os.cpu_count() or 1)
+
+
 def _quality_score(ref: Path, trial: Path, use_vmaf: bool, tmp: Path, cancel) -> float:
     if use_vmaf:
         # Run inside the temp folder and give libvmaf a bare relative file
         # name. A full Windows path (C:\...) inside a filter string breaks on
         # the ':' and '\' and was the auto3 crash (handoff 7.1).
         ff.run_checked(["-i", str(trial), "-i", str(ref),
-                        "-lavfi", "[0:v][1:v]libvmaf=log_fmt=json:log_path=vmaf.json",
+                        "-lavfi", f"[0:v][1:v]libvmaf=log_fmt=json:log_path=vmaf.json:n_threads={_VMAF_THREADS}",
                         "-f", "null", "-", "-loglevel", "error"], cwd=str(tmp), cancel=cancel)
         data = json.loads((tmp / "vmaf.json").read_text(encoding="utf-8"))
         return float(data["pooled_metrics"]["vmaf"]["mean"])
@@ -592,7 +601,7 @@ def auto3_search(settings: EncodeSettings) -> Tuple[int, int, int]:
     Targets from 90 up stay within CRF 15-34 (H.264 scale) in 4 encodes. Lower targets need
     higher CRFs, or they'd all stop at the same ceiling: the top grows 4 CRF per point below 90
     (up to +12 at VMAF 87 and under), and one more encode keeps the search as fine."""
-    off = _codec_offset(settings)
+    off = _CRF_OFFSET[settings.codec]
     extra = min(12, max(0, round((90.0 - settings.auto3_target) * 4)))
     # Highest value the encoder takes: SVT-AV1's CRF runs to 63; x264, x265 and every hardware
     # encoder's CQ/QP (AV1 included) to 51.
@@ -623,8 +632,7 @@ def estimate_crf_measured(src: Path, info: MediaInfo, settings: EncodeSettings,
             mid = (lo + hi) // 2
             trial = tmp / f"trial_{mid}.mkv"
             vargs = video_codec_args(settings, info, quality=mid, container=".mkv")
-            ff.run_checked(["-i", str(ref), "-an"] + vargs + ["-loglevel", "error", "-y", str(trial)],
-                           cancel=cancel)
+            kbps = _encode_sample(ref, length, vargs, trial, cancel)
             target = settings.auto3_target if use_vmaf else ssim_target(settings.auto3_target)
             try:
                 score = _quality_score(ref, trial, use_vmaf, tmp, cancel)
@@ -637,8 +645,7 @@ def estimate_crf_measured(src: Path, info: MediaInfo, settings: EncodeSettings,
                 use_vmaf = False
                 target = ssim_target(settings.auto3_target)
                 score = _quality_score(ref, trial, False, tmp, cancel)
-            if trial.exists():
-                _trial_kbps[_trial_key(src, settings, mid, ranges)] = trial.stat().st_size * 8 / max(length, 0.1) / 1000
+            _trial_kbps[_trial_key(src, settings, mid, ranges)] = kbps
             tried.append(mid)
             if score >= target:
                 best = mid
@@ -674,7 +681,7 @@ def give_up_target(give_up: int) -> float:
 def _crf_bounds(codec: str) -> Tuple[int, int]:
     # 31 CRFs a side, so five halvings land on one exact value. Wider than
     # auto3's range: a big 'give up' can need CRFs auto3 never tries.
-    off = {"h264": 0, "h265": 5, "av1": 10}[codec]
+    off = _CRF_OFFSET[codec]
     return 10 + off, 40 + off
 
 
@@ -725,8 +732,7 @@ def pick_settings(src: Path, info: MediaInfo, settings: EncodeSettings,
                         trial = tmp / f"{cand.codec}_{mid}.mkv"
                         vargs = video_codec_args(cand, info, quality=mid, container=".mkv")
                         try:
-                            ff.run_checked(["-i", str(ref), "-an"] + vargs
-                                           + ["-loglevel", "error", "-y", str(trial)], cancel=cancel)
+                            kbps = _encode_sample(ref, length, vargs, trial, cancel)
                         except FFmpegError as e:
                             # This codec can't encode the clip here: leave it out.
                             note = f"{CODECS[cand.codec]} skipped: {str(e).strip()[-200:]}"
@@ -734,7 +740,6 @@ def pick_settings(src: Path, info: MediaInfo, settings: EncodeSettings,
                                 skipped.append(note)
                             tried = {}
                             break
-                        kbps = trial.stat().st_size * 8 / max(length, 0.1) / 1000
                         score = _quality_score(ref, trial, use_vmaf, tmp, cancel)
                         ff.safe_unlink(trial)
                         tried[mid] = (kbps, score)
