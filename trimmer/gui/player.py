@@ -1,0 +1,72 @@
+"""Playing a clip, stepping through its frames and choosing the audio track to hear: the same in the
+Clips tab's preview and in the clip viewer window."""
+
+import math
+
+from ..core.util import format_hms_ms
+from .audio_device import follow_default_output
+# Qt's player, or the silent frame fallback when Windows blocks its DLLs
+from .playback import QAudioOutput, QMediaPlayer
+
+
+def frame_step(position_ms: int, frames: int, fps: float) -> int:
+    """The position (ms) that shows the frame `frames` after (or before) the one shown at position_ms.
+    Positions are whole milliseconds and frames mostly aren't (16.67 ms at 60 fps), so this counts in
+    frames and lands just inside the new one: adding the frame's length and rounding down stayed on
+    the same picture now and then. Exactly where a frame starts, the player still shows the one before."""
+    n = max(0, math.ceil(position_ms * fps / 1000 - 1e-6) - 1) + frames
+    return math.floor(n * 1000 / fps + 1e-6) + 1 if n > 0 else 0
+
+
+class PlayerControls:
+    """Mixed into the window that shows the player. It makes the widgets (video, timeline, b_play,
+    time_label and preview_track), calls make_player(), and says what is open with open_info()."""
+
+    def open_info(self):
+        """The open file's MediaInfo, or None."""
+        raise NotImplementedError
+
+    def make_player(self):
+        self.player = QMediaPlayer(self)
+        if QAudioOutput is not None:
+            self.audio_out = QAudioOutput(self)
+            self.player.setAudioOutput(self.audio_out)
+            follow_default_output(self.audio_out)     # don't stay on the device it started on
+        self.player.setVideoOutput(self.video)
+        self.player.playbackStateChanged.connect(self._show_playing)
+        self.player.tracksChanged.connect(self._tracks_changed)
+
+    def _is_playing(self) -> bool:
+        return self.player.playbackState() == QMediaPlayer.PlayingState
+
+    def _show_playing(self, *_):
+        """The button says what it does now: also after the clip plays to its end or another is opened."""
+        self.b_play.setText("Pause" if self._is_playing() else "Play")
+
+    def toggle_play(self):
+        self.player.pause() if self._is_playing() else self.player.play()
+
+    def step(self, frames):
+        self.player.pause()
+        info = self.open_info()
+        self.player.setPosition(frame_step(self.player.position(), frames, (info.fps if info else 0) or 30))
+
+    def jump(self, seconds):
+        self.player.setPosition(max(0, int(self.player.position() + seconds * 1000)))
+
+    def show_position(self, ms):
+        t = ms / 1000
+        self.timeline.set_state(position=t)
+        self.time_label.setText(f"{format_hms_ms(t)}  /  {format_hms_ms(self.timeline.duration)}")
+
+    def _tracks_changed(self):
+        info = self.open_info()
+        audio = info.audio if info is not None else []
+        n = len(self.player.audioTracks())
+        labels = [audio[i].label if i < len(audio) else f"Track {i + 1}" for i in range(n)]
+        titles = [(audio[i].title or audio[i].label) if i < len(audio) else labels[i] for i in range(n)]
+        self.preview_track.set_tracks(labels, titles)
+
+    def thumbnail_count(self) -> int:
+        """How many thumbnails fit along the timeline."""
+        return max(4, min(60, self.timeline.width() // 80))

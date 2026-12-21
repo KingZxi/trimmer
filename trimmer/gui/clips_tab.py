@@ -19,15 +19,12 @@ from ..core.jobs import ClipJob, JobOptions
 from ..core.render import AUDIO_RIP_FORMATS
 from ..core.util import format_hms, format_hms_ms, format_size, same_file, sanitize_filename
 from .queue_checks import check_new_jobs
-from .audio_device import follow_default_output
 from .theme import set_kind
 from .widgets import (OWN_TIP, STAR, EncodeForm, FullScreen, HeaderSort, HintTable, OptionBinding, OwnOptions,
                       Timeline, TrackPicker, card, clean_opts, clearable, copy_opts, hbox, label, show_in_folder,
                       fill_presets, show_preset, sort_text)
-
-# Qt's player, or the silent frame fallback when Windows blocks its DLLs
-from .playback import (HAVE_PLAYBACK, NO_SOUND, NO_SOUND_TIP, PLAYBACK_ERROR, QAudioOutput, QMediaPlayer,
-                       QVideoWidget)
+from .playback import HAVE_PLAYBACK, NO_SOUND, NO_SOUND_TIP, PLAYBACK_ERROR, QVideoWidget
+from .player import PlayerControls
 from .worker import Task
 
 COLS = ["Name", "Length", "Size", "Video", "Audio tracks", "Trim", "Notes"]
@@ -83,7 +80,7 @@ class CustomEncodeDialog(QDialog):
         lay.addWidget(bb)
 
 
-class ClipsTab(OwnOptions, QWidget):
+class ClipsTab(OwnOptions, PlayerControls, QWidget):
     queue_jobs = Signal(list)
     status = Signal(str)
 
@@ -192,15 +189,9 @@ class ClipsTab(OwnOptions, QWidget):
         pv.setObjectName("video")
         self.video = QVideoWidget()
         self.video.setMinimumHeight(160)
-        self.player = QMediaPlayer(self)
-        if QAudioOutput is not None:
-            self.audio_out = QAudioOutput(self)
-            self.player.setAudioOutput(self.audio_out)
-            follow_default_output(self.audio_out)     # don't stay on the device it started on
-        self.player.setVideoOutput(self.video)
-        self.player.positionChanged.connect(self._pos_changed)
+        self.make_player()
+        self.player.positionChanged.connect(self.show_position)
         self.player.durationChanged.connect(lambda d: self.timeline.set_state(duration=d / 1000))
-        self.player.tracksChanged.connect(self._tracks_changed)
         pvl.addWidget(self.video)
         stage.addWidget(pv, 1)
 
@@ -867,7 +858,7 @@ class ClipsTab(OwnOptions, QWidget):
         """Waveform and thumbnails for the timeline, computed off the GUI thread."""
         if not self.main.settings.show_peek or not e.info.duration:
             return
-        count = max(4, min(60, self.timeline.width() // 80))
+        count = self.thumbnail_count()
         if e.info.audio:
             t = Task(lambda: peek.waveform(e.path), parent=self)
             t.done.connect(lambda w, e=e: e is self.current and self.timeline.set_peek(waveform=w))
@@ -879,36 +870,12 @@ class ClipsTab(OwnOptions, QWidget):
             self.tasks.append(t)
             t.start()
 
-    def _tracks_changed(self):
-        tracks = self.player.audioTracks()
-        info = self.current.info.audio if self.current else []
-        labels = [info[i].label if i < len(info) else f"Track {i + 1}" for i in range(len(tracks))]
-        titles = [(info[i].title or info[i].label) if i < len(info) else labels[i] for i in range(len(tracks))]
-        self.preview_track.set_tracks(labels, titles)
-
-    def _pos_changed(self, ms):
-        t = ms / 1000
-        self.timeline.set_state(position=t)
-        self.time_label.setText(f"{format_hms_ms(t)}  /  {format_hms_ms(self.timeline.duration)}")
-
-    def toggle_play(self):
-        if self.player.playbackState() == QMediaPlayer.PlayingState:
-            self.player.pause()
-            self.b_play.setText("Play")
-        else:
-            self.player.play()
-            self.b_play.setText("Pause")
+    def open_info(self):
+        return self.current.info if self.current else None
 
     def step(self, frames):
-        if not self.current:
-            return
-        self.player.pause()
-        self.b_play.setText("Play")
-        fps = self.current.info.fps or 30
-        self.player.setPosition(max(0, int(self.player.position() + frames * 1000 / fps)))
-
-    def jump(self, seconds):
-        self.player.setPosition(max(0, int(self.player.position() + seconds * 1000)))
+        if self.current:
+            super().step(frames)
 
     def _now(self):
         return self.player.position() / 1000

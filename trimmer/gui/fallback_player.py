@@ -51,6 +51,7 @@ class FramePlayer(QObject):
     positionChanged = Signal(int)
     durationChanged = Signal(int)
     tracksChanged = Signal()
+    playbackStateChanged = Signal(int)
     _frame = Signal(bytes, int)
 
     def __init__(self, parent=None):
@@ -110,19 +111,24 @@ class FramePlayer(QObject):
         self.positionChanged.emit(self._pos)
         self._request()
 
+    def _set_state(self, state):
+        if state != self._state:
+            self._state = state
+            self.playbackStateChanged.emit(state)
+
     def play(self):
         if self.path:
-            self._state = self.PlayingState
+            self._set_state(self.PlayingState)
             self._last_tick = time.monotonic()
             self._timer.start()
 
     def pause(self):
         if self._state == self.PlayingState:
-            self._state = self.PausedState
+            self._set_state(self.PausedState)
         self._timer.stop()
 
     def stop(self):
-        self._state = self.StoppedState
+        self._set_state(self.StoppedState)
         self._timer.stop()
 
     # internals
@@ -150,8 +156,10 @@ class FramePlayer(QObject):
                 path, ms = self._want
                 self._want = None
             try:
+                # ffmpeg gives the first picture at or after -ss, and a frame step lands up to 1 ms into
+                # its frame (see player.frame_step).
                 out = ff.run_bytes(
-                    [ff.ffmpeg_bin(), "-v", "error", "-ss", f"{ms / 1000:.3f}", "-i", path,
+                    [ff.ffmpeg_bin(), "-v", "error", "-ss", f"{max(0, ms - 1) / 1000:.3f}", "-i", path,
                      "-frames:v", "1", "-vf", "scale=-2:540", "-f", "image2pipe", "-c:v", "mjpeg", "-"],
                     timeout=20)
                 data = out.stdout

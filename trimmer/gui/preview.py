@@ -8,18 +8,14 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QDialog, QPushButton, QVBoxLayout, QWidget
 
 from ..core import peek
-from ..core.util import format_hms_ms
-from .audio_device import follow_default_output
+from .playback import HAVE_PLAYBACK, NO_SOUND, NO_SOUND_TIP, PLAYBACK_ERROR, QVideoWidget
+from .player import PlayerControls
 from .theme import set_kind
 from .widgets import FullScreen, Timeline, TrackPicker, card, hbox, label
 from .worker import Task
 
-# Qt's player, or the silent frame fallback when Windows blocks its DLLs
-from .playback import (HAVE_PLAYBACK, NO_SOUND, NO_SOUND_TIP, PLAYBACK_ERROR, QAudioOutput, QMediaPlayer,
-                       QVideoWidget)
 
-
-class PreviewDialog(QDialog):
+class PreviewDialog(PlayerControls, QDialog):
     """Plays one file. `marks` are times (s) drawn on the timeline, e.g. joins.
     `info` (MediaInfo) names the audio tracks; `temp_dir` is deleted on close.
     set_used() highlights the part of the clip a merge will use."""
@@ -54,12 +50,7 @@ class PreviewDialog(QDialog):
         self.video.setMinimumHeight(300)
         pvl.addWidget(self.video)
         stage.addWidget(pv, 1)
-        self.player = QMediaPlayer(self)
-        if QAudioOutput is not None:
-            self.audio_out = QAudioOutput(self)
-            self.player.setAudioOutput(self.audio_out)
-            follow_default_output(self.audio_out)     # don't stay on the device it started on
-        self.player.setVideoOutput(self.video)
+        self.make_player()
 
         self.timeline = Timeline()
         self.timeline.setToolTip("Click or drag to seek. Dashed lines mark where clips join.")
@@ -77,8 +68,8 @@ class PreviewDialog(QDialog):
         b_fwd = set_kind(QPushButton("›"), "icon")
         b_fwd.clicked.connect(lambda: self.step(1))
         self.time_label = label("0:00.000", "mono")
-        self.tracks = TrackPicker(main.track_prefs)
-        self.tracks.track_chosen.connect(self.player.setActiveAudioTrack)
+        self.preview_track = TrackPicker(main.track_prefs)
+        self.preview_track.track_chosen.connect(self.player.setActiveAudioTrack)
         hear = label("Hear", "muted")
         b_full = QPushButton("Full screen")
         b_full.setToolTip("Full screen  (F11 or double-click the video; Esc to leave)")
@@ -87,17 +78,16 @@ class PreviewDialog(QDialog):
         b_close.clicked.connect(self.close)
         no_sound = label(NO_SOUND, "muted")
         no_sound.setToolTip(NO_SOUND_TIP + PLAYBACK_ERROR)
-        stage.addWidget(hbox(self.b_play, b_back, b_fwd, self.time_label, "stretch", no_sound, hear, self.tracks,
-                             b_full, b_close, stretch_end=False))
+        stage.addWidget(hbox(self.b_play, b_back, b_fwd, self.time_label, "stretch", no_sound, hear,
+                             self.preview_track, b_full, b_close, stretch_end=False))
         if HAVE_PLAYBACK:
             no_sound.hide()
         else:
             hear.hide()
-            self.tracks.hide()
+            self.preview_track.hide()
 
         self.player.positionChanged.connect(self._pos)
         self.player.durationChanged.connect(self._dur)
-        self.player.tracksChanged.connect(self._tracks_changed)
         keys = (("Space", self.toggle_play), ("Left", lambda: self.step(-1)),
                 ("Right", lambda: self.step(1)), ("J", lambda: self.jump(-5)), ("L", lambda: self.jump(5)))
         self.full = FullScreen(self.stage, self.video, keys, title, parent=self)
@@ -121,7 +111,7 @@ class PreviewDialog(QDialog):
         if info.audio:
             jobs.append((lambda: peek.waveform(path), lambda w: self.timeline.set_peek(waveform=w)))
         if info.has_video:
-            count = max(4, min(60, self.timeline.width() // 80))
+            count = self.thumbnail_count()
             jobs.append((lambda: peek.thumbnails(path, info.duration, count),
                          lambda th: self.timeline.set_peek(thumbs=th)))
         for work, show in jobs:
@@ -140,34 +130,11 @@ class PreviewDialog(QDialog):
         self.used_note.setVisible(bool(text))
 
     def _pos(self, ms):
-        t = ms / 1000
-        self.position.emit(t)
-        self.timeline.set_state(position=t)
-        self.time_label.setText(f"{format_hms_ms(t)}  /  {format_hms_ms(self.timeline.duration)}")
+        self.position.emit(ms / 1000)
+        self.show_position(ms)
 
-    def _tracks_changed(self):
-        n = len(self.player.audioTracks())
-        audio = self.info.audio if self.info is not None else []
-        labels = [audio[i].label if i < len(audio) else f"Track {i + 1}" for i in range(n)]
-        titles = [(audio[i].title or audio[i].label) if i < len(audio) else labels[i] for i in range(n)]
-        self.tracks.set_tracks(labels, titles)
-
-    def toggle_play(self):
-        if self.player.playbackState() == QMediaPlayer.PlayingState:
-            self.player.pause()
-            self.b_play.setText("Play")
-        else:
-            self.player.play()
-            self.b_play.setText("Pause")
-
-    def step(self, frames):
-        self.player.pause()
-        self.b_play.setText("Play")
-        fps = (self.info.fps if self.info is not None else 0) or 30
-        self.player.setPosition(max(0, int(self.player.position() + frames * 1000 / fps)))
-
-    def jump(self, seconds):
-        self.player.setPosition(max(0, int(self.player.position() + seconds * 1000)))
+    def open_info(self):
+        return self.info
 
     def _shut(self):
         """Stop and let go, once. Esc closes a dialog through done(), which deletes

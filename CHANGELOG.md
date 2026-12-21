@@ -23,6 +23,10 @@
 - Delete now removes the selected kept part when the list of kept parts has the keyboard, as the guide
   says. Before, it took the whole clip out of the list.
 - Deleting a file that was split into parts (Shift+Delete) now takes all of its parts out of the list.
+- The frame step buttons and arrow keys now always move exactly one frame. At 60 fps a step sometimes
+  showed the same picture again or skipped one.
+- The Play button of the preview goes back to Play when a clip has played to its end, or another one is
+  opened.
 
 ## 1.4.2 (2026-12-14)
 
