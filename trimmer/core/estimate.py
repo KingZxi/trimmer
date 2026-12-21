@@ -50,7 +50,7 @@ def kept_seconds(job: J.ClipJob, duration: float) -> float:
     return sum((duration if e is None else min(e, duration)) - s for s, e in job.segments)
 
 
-def estimate_job(job) -> Tuple[Optional[int], Optional[int]]:
+def estimate_job(job, cancel: CancelToken = None) -> Tuple[Optional[int], Optional[int]]:
     """(about how big the job's video comes out, or None; how big its originals are). Quick: it
     never runs VMAF (see estimate_size)."""
     if isinstance(job, J.MergeJob):
@@ -66,7 +66,7 @@ def estimate_job(job) -> Tuple[Optional[int], Optional[int]]:
     if not job.make_video:
         return None, info.size
     enc = EncodeSettings.from_dict(job.encode) if job.compress else None
-    return (estimate_size(src, info, kept_seconds(job, info.duration or 0), enc, quick=True,
+    return (estimate_size(src, info, kept_seconds(job, info.duration or 0), enc, quick=True, cancel=cancel,
                           segments=job.segments), info.size)
 
 
@@ -78,5 +78,5 @@ def prepare_job(job, cancel: CancelToken = None, on_step=None):
     if J.needs_analysis(job):
         chosen = J.analyse_job(job, cancel, on_step=on_step)
         job = replace(job, encode={**job.encode, "chosen": chosen})
-    est, in_bytes = estimate_job(job)
+    est, in_bytes = estimate_job(job, cancel)
     return est, in_bytes, chosen

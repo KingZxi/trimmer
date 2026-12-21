@@ -118,6 +118,7 @@ class MainWindow(QMainWindow):
         if problem:
             self.show_status(problem)
         self._autosaved = None          # the last autosave written, to skip unchanged ones
+        self._restored = False          # what was open last time has been offered (see check_ffmpeg)
         self.autosave_timer = QTimer(self)
         self.autosave_timer.timeout.connect(self.autosave)
 
@@ -319,7 +320,7 @@ class MainWindow(QMainWindow):
         if accepted:
             if self.settings.ffmpeg_dir != old_ff:
                 ff.set_ffmpeg_dir(self.settings.ffmpeg_dir or None)
-                self.startup_checks()
+                self.check_ffmpeg()
             if self.settings.theme != old_theme:
                 apply_theme(QApplication.instance(), self.settings.theme)
                 for w in QApplication.instance().allWidgets():
@@ -364,6 +365,10 @@ class MainWindow(QMainWindow):
                 pass
         if self.settings.auto_delete_logs and self.settings.keep_logs_days > 0:
             clean_logs(self.settings.keep_logs_days)
+        self.check_ffmpeg()
+
+    def check_ffmpeg(self):
+        """Find ffmpeg and test its encoders. The first time that works, offer what was open last time."""
         if ff.ffmpeg_version() == "not found" and not self.find_ffmpeg():
             return
 
@@ -377,6 +382,9 @@ class MainWindow(QMainWindow):
         t.done.connect(found)
         self.tasks.append(t)
         t.start()
+        if self._restored:              # another ffmpeg folder picked in Settings: nothing to bring back
+            return
+        self._restored = True
         if not self.restore_session() and not self.restore_autosave():
             self._restore_queue()
         if self.AUTOSAVE_MS:
@@ -399,7 +407,7 @@ class MainWindow(QMainWindow):
             box.addButton("Later", QMessageBox.RejectRole)
             box.exec()
             if box.clickedButton() is not pick:
-                self.show_status("ffmpeg not found: set its folder in Settings → App.")
+                self.show_status("ffmpeg not found: set its folder in Settings → General.")
                 return False
             folder = QFileDialog.getExistingDirectory(self, "Folder with ffmpeg.exe and ffprobe.exe")
             if not folder:
@@ -569,6 +577,7 @@ class MainWindow(QMainWindow):
             clear_queue()
         self.merge.watcher.stop()
         self.queue.stop_estimates(wait_ms=5000)
+        self.clips.stop_estimate()
         self.guard.stop()
         # Background look-ups (keyframes, waveform, thumbnails, probes) finish
         # in a moment; a thread destroyed while running can crash on exit.

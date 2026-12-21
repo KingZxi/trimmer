@@ -17,6 +17,12 @@
   with VMAF: it now uses up to 8 processor cores instead of one. The scores are the same.
 - A target file size (Discord 10 MB, Share 25 MB) is now used when replays are merged frame by frame.
   It was ignored there and the merge was saved at CRF 18, usually far too big.
+- Closing Trimmer while a size estimate was running could leave the window hanging for several seconds.
+- Picking another ffmpeg folder in Settings asked to bring back clips "after a crash" and could add the
+  waiting jobs to the Queue a second time.
+- Delete now removes the selected kept part when the list of kept parts has the keyboard, as the guide
+  says. Before, it took the whole clip out of the list.
+- Deleting a file that was split into parts (Shift+Delete) now takes all of its parts out of the list.
 
 ## 1.4.2 (2026-12-14)
 

@@ -14,6 +14,7 @@ from ..core import ffmpeg as ff
 from ..core import peek
 from ..core.encode import EncodeSettings
 from ..core.estimate import estimate_size
+from ..core.ffmpeg import CancelToken
 from ..core.jobs import ClipJob, JobOptions
 from ..core.render import AUDIO_RIP_FORMATS
 from ..core.util import format_hms, format_hms_ms, format_size, same_file, sanitize_filename
@@ -93,6 +94,7 @@ class ClipsTab(OwnOptions, QWidget):
         self.fingerprints = {}
         self.current = None
         self.tasks = []
+        self._est_cancel = None       # stops the running size estimate
         self._add_gen = 0             # bumped by Clear: files still being read then aren't added
         self._restore = {}            # path -> [saved edit state], applied as the clips finish loading
         self._restore_select = []
@@ -373,7 +375,7 @@ class ClipsTab(OwnOptions, QWidget):
                        ("J", lambda: self.jump(-5)), ("L", lambda: self.jump(5)))
         self.full = FullScreen(self.stage, self.video, player_keys, "Trimmer: Clips preview", parent=self)
         for key, fn in player_keys + (
-                ("Delete", self.remove_selected), ("Shift+Delete", lambda: self.delete_selected()),
+                ("Delete", self._delete_key), ("Shift+Delete", lambda: self.delete_selected()),
                 ("F2", lambda: (self.out_name.setFocus(), self.out_name.end(False))),
                 ("F11", lambda: self.full.toggle())):
             sc = QShortcut(QKeySequence(key), self)
@@ -614,6 +616,11 @@ class ClipsTab(OwnOptions, QWidget):
         rows = sorted({i.row() for i in self.table.selectedIndexes()})
         return [self.entries[r] for r in rows if r < len(self.entries)]
 
+    def _delete_key(self):
+        """Delete takes out the part picked in the kept parts list when the keyboard is there, else the
+        selected clips."""
+        self.remove_segment() if self.seg_list.hasFocus() else self.remove_selected()
+
     def remove_selected(self):
         self._drop(self.selected_entries())
 
@@ -641,10 +648,9 @@ class ClipsTab(OwnOptions, QWidget):
         entries = self.selected_entries() if entries is None else entries
         if not entries:
             return
-        if self.current in entries:
-            self._load(None)            # the preview lets go of the file first
+        self.release([e.path for e in entries])     # the preview lets go of the files first
         gone = {str(p) for p in self.main.delete_originals([e.path for e in entries], self)}
-        self._drop([e for e in entries if str(e.path) in gone])
+        self._drop([e for e in self.entries if str(e.path) in gone])     # every split part of the file
 
     def _menu(self, pos):
         r = self.table.rowAt(pos.y())
@@ -1066,10 +1072,13 @@ class ClipsTab(OwnOptions, QWidget):
             plans.append((e, self._kept(e), self.encode_settings(st["preset"]) if st["save_video"] and st["compress"]
                           else None, list(e.segments)))
 
+        self.stop_estimate()                # a new one replaces one still running
+        self._est_cancel = token = CancelToken()
+
         def work():
             total_in = total_out = unknown = 0
             for e, kept, enc, segments in plans:
-                est = estimate_size(e.path, e.info, kept, enc, analyse=True, segments=segments)
+                est = estimate_size(e.path, e.info, kept, enc, analyse=True, cancel=token, segments=segments)
                 if est is None:
                     unknown += 1
                     continue
@@ -1089,7 +1098,12 @@ class ClipsTab(OwnOptions, QWidget):
 
         self.estimate_label.setText("Estimating…")
         t = Task(work, parent=self)
-        t.done.connect(show)
-        t.failed.connect(lambda m: self.estimate_label.setText(f"Couldn't estimate: {m}"))
+        t.done.connect(lambda r: token.cancelled or show(r))
+        t.failed.connect(lambda m: token.cancelled or self.estimate_label.setText(f"Couldn't estimate: {m}"))
         self.tasks.append(t)
         t.start()
+
+    def stop_estimate(self):
+        """Stop a size estimate that is still running (a new one starts, or Trimmer closes)."""
+        if self._est_cancel is not None:
+            self._est_cancel.cancel()
