@@ -18,7 +18,7 @@ from ..tag import build_tag, describe_encode
 from ..util import VIDEO_EXTENSIONS, format_hms, format_hms_ms, safe_unlink, sanitize_filename
 from .checks import _note_source_gaps, _span_windows, check_copy_trim
 from .model import EXACT_SETTINGS, NOT_COMPRESSED, VIDEO_ONLY, ClipJob, JobContext, JobOptions, JobResult, _Skip
-from .output import (_check_space, _claim, _delete_sources, _finish, _keep_note, _keep_smaller, _out_dir, _part,
+from .output import (_check_space, _claim, _delete_sources, _discard, _finish, _keep_note, _keep_smaller, _out_dir, _part,
                      _qlabel, _save, _SizeRule, _trim_tag)
 
 
@@ -82,6 +82,15 @@ def _spans(job: ClipJob, info) -> List[Span]:
     if not out:
         raise FFmpegError("The trim selection is empty.")
     return out
+
+
+def _space_needed(info, spans: List[Span]) -> int:
+    """About how much a job's output takes: the source's size, or the share of it a trim keeps (with
+    10 s more per part, since a lossless cut starts on the keyframe before)."""
+    kept = sum(s.length + 10 for s in spans)
+    if kept >= info.duration or not all(s.cuts_start or s.cuts_end for s in spans):
+        return info.size
+    return int(info.size * kept / info.duration)
 
 
 def _audio_plan(job, n_tracks) -> AudioPlan:
@@ -180,22 +189,25 @@ def _write_smart(job: ClipJob, ctx, info, spans: List[Span], final: Path,
     try:
         r = smart_render([Span(s.path, s.info, s.start, s.end) for s in spans], part, audio,
                          on_progress=ctx.reporter("Smart cut"), cancel=ctx.cancel, log=ctx.log, tag=tag)
+        if not r.ok:
+            ctx.log(f"Smart cut failed ({ff.explain_failure(r.stderr_tail)}); re-encoding the trim instead.\n"
+                    f"{r.stderr_tail[-400:]}")
+            return None
+        ctx.stage("Verifying")
+        problem = verify_output(part, sum(s.length for s in spans), True, _n_out_audio(audio, len(info.audio)))
+        if problem:
+            safe_unlink(part)
+            ctx.log(f"Smart cut output failed verification ({problem}); re-encoding the trim instead.")
+            return None
+        _note_source_gaps(ctx, _span_windows(spans), info.fps)
+        _finish(part, final, src)
     except SmartCutError as e:
         safe_unlink(part)
         ctx.log(f"Smart cut not possible ({e}); re-encoding the trim instead.")
         return None
-    if not r.ok:
-        ctx.log(f"Smart cut failed ({ff.explain_failure(r.stderr_tail)}); re-encoding the trim instead.\n"
-                f"{r.stderr_tail[-400:]}")
-        return None
-    ctx.stage("Verifying")
-    problem = verify_output(part, sum(s.length for s in spans), True, _n_out_audio(audio, len(info.audio)))
-    if problem:
-        safe_unlink(part)
-        ctx.log(f"Smart cut output failed verification ({problem}); re-encoding the trim instead.")
-        return None
-    _note_source_gaps(ctx, _span_windows(spans), info.fps)
-    _finish(part, final, src)
+    except BaseException:
+        _discard(part)          # cancelled while its joins were being checked
+        raise
     return final
 
 
@@ -226,7 +238,8 @@ def _write_copy(job: ClipJob, ctx, info, spans: List[Span], final: Path, audio: 
     def starts_right(part):
         """A single cut part: the copy must start and end where it should."""
         st = info.start_time            # the check compares the file's own packet times
-        return check_copy_trim(src, part, spans[0].start + st, None if spans[0].end is None else spans[0].end + st)
+        return check_copy_trim(src, part, spans[0].start + st, None if spans[0].end is None else spans[0].end + st,
+                               ctx.cancel)
 
     return _save(ctx, final, write, expected=sum(s.length for s in spans),
                  n_audio=_n_out_audio(audio, len(info.audio)), date_source=src,
@@ -333,8 +346,8 @@ def run_clip_job(job: ClipJob, ctx: JobContext) -> JobResult:
     res.in_bytes = info.size
     res.source_count = 1
     out_dir = _out_dir(job, src)
-    _check_space(out_dir, info.size)
     spans = _spans(job, info)
+    _check_space(out_dir, _space_needed(info, spans))
     if job.segments:
         ctx.log("Keeping " + ", ".join(f"{format_hms_ms(s.start)}-{format_hms_ms(s.stop)}" for s in spans))
     label_cache = {}

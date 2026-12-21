@@ -11,6 +11,8 @@
 - A session with only one replay now says why nothing was saved when its name was already taken.
 - A lossless trim that starts on a black or still screen no longer fails with "output starts late" when
   the same picture was already in the recording earlier.
+- Trimming a few seconds from a long recording no longer asks for enough free space for all of it.
+- Cancelling a smart cut while its joins were being checked left a hidden ".part" file behind.
 
 ## 1.4.2 (2026-12-14)
 

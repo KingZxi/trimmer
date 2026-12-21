@@ -3,15 +3,17 @@
 import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from tests import fixtures as fx
 from tests.fixtures import ctx, fresh, opts
 from trimmer.core import ffmpeg as ff
+from trimmer.core import smartcut
 from trimmer.core.encode import EncodeSettings
 from trimmer.core.ffmpeg import Cancelled
-from trimmer.core.jobs import ClipJob, run_job
+from trimmer.core.jobs import ClipJob, output, run_job
 
 
 @pytest.mark.parametrize("stderr, meaning", [
@@ -87,3 +89,35 @@ def test_an_audio_rip_of_a_cut_off_source_keeps_what_could_be_read(work):
     [kept] = out.iterdir()
     assert " - Track 1" in kept.name and "(partial, first " in kept.name, kept.name
     assert 10 < ff.probe(kept, use_cache=False).duration < 19
+
+
+def test_a_smart_cut_cancelled_while_its_joins_are_checked_leaves_nothing_behind(work, monkeypatch):
+    src = fx.single_clip(work / "single")
+    out = fresh(work, "out_cancel_smart")
+    c, logs = ctx()
+    real = smartcut.verify_seams
+
+    def cancel_then_check(*a, **k):
+        assert [p.name for p in out.iterdir()], "the joined file is written by now"
+        c.cancel.cancel()
+        return real(*a, **k)
+    monkeypatch.setattr(smartcut, "verify_seams", cancel_then_check)
+    with pytest.raises(Cancelled):
+        run_job(ClipJob(str(src), segments=[(3.3, 9.0)], options=opts(out, exact_cuts=True)), c)
+    assert not list(out.iterdir()), list(out.iterdir())
+
+
+def test_a_short_trim_doesnt_need_room_for_the_whole_recording(work, monkeypatch):
+    src = fx.single_clip(work / "single", seconds=20)
+    size = src.stat().st_size
+    room = [int(size * 0.8)]
+    monkeypatch.setattr(output.shutil, "disk_usage", lambda p: SimpleNamespace(total=size * 9, used=0, free=room[0]))
+    out = fresh(work, "out_space")
+    r = run_job(ClipJob(str(src), segments=[(2.0, 5.0)], options=opts(out)), ctx()[0])
+    assert r.status == "done", r.messages
+    for segments in ([], [(0.0, None)], [(0.0, 18.0)]):          # these keep (nearly) all of it
+        r = run_job(ClipJob(str(src), segments=segments, options=opts(out)), ctx()[0])
+        assert r.status == "failed" and "Not enough free space" in r.messages[0], (segments, r.messages)
+    room[0] = int(size * 0.3)
+    r = run_job(ClipJob(str(src), segments=[(2.0, 5.0)], options=opts(out)), ctx()[0])
+    assert r.status == "failed" and "Not enough free space" in r.messages[0], r.messages

@@ -52,6 +52,14 @@ def _part(path: Path) -> Path:
     return path.with_name(f"{path.stem}.part{path.suffix}")
 
 
+def _discard(part: Path):
+    """Remove an unfinished file after an error (or a cancel)."""
+    try:
+        safe_unlink(part)
+    except OSError:
+        pass                    # still held open: the error that got here matters more
+
+
 def _reject(ctx, part: Path, final: Path, problem: str, what: str = "Output failed verification"):
     """A saved file failed its check: delete it and fail the job (originals are never touched then).
     When it only came out short, the source is usually damaged partway (a recording cut off by a
@@ -161,10 +169,7 @@ def _save(ctx, final: Path, write: Callable[[Path], Optional[ff.RunResult]], *, 
             _note_source_gaps(ctx, gaps[1], gaps[0])
         _finish(part, final, date_source)
     except BaseException:
-        try:
-            safe_unlink(part)
-        except OSError:
-            pass                # still held open: the error that got here matters more
+        _discard(part)
         raise
     return final
 
