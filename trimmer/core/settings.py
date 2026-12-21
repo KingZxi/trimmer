@@ -6,13 +6,27 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from .encode import EncodeSettings
-from .util import app_data_dir, read_safely, write_safely
+from .render import AUDIO_RIP_FORMATS
+from .util import app_data_dir, read_json, write_safely
 
 SETTINGS_FILE = "settings.json"
 OLD_MERGE_SETTINGS = Path.home() / ".obs_merge_settings.json"
 
 
 AUTO3_PRESET = "Auto 3 (H.265, quality 93)"
+
+# Settings that are one of a few words. Anything else in the file (edited by hand, or from a newer
+# version) becomes the default: a file type Trimmer doesn't know used to fail each job as it ran.
+CHOICES = {
+    "conflict_policy": ("ask", "rename", "overwrite", "skip"),
+    "container": ("same", ".mp4", ".mkv"),
+    "rip_format": tuple(AUDIO_RIP_FORMATS),
+    "merge_mode": ("merge", "trim"),
+    "merge_method": ("auto", "lossless", "exact"),
+    "theme": ("system", "dark", "light"),
+    "on_close": ("ask", "save", "discard"),
+    "update_checks": ("ask", "on", "off"),
+}
 
 
 def default_presets():
@@ -101,14 +115,7 @@ class AppSettings:
     @classmethod
     def load(cls) -> "AppSettings":
         s = cls()
-        p = cls.path()
-        data = None
-        for text in (lambda: read_safely(p), lambda: p.with_name(p.name + ".bak").read_text(encoding="utf-8")):
-            try:
-                data = json.loads(text())       # a file damaged by a crash falls back to the previous copy
-                break
-            except (OSError, json.JSONDecodeError):
-                data = None
+        data = read_json(cls.path(), backup=True)   # a file damaged by a crash: the previous copy
         if isinstance(data, dict):
             for k, v in data.items():
                 if k in cls.__dataclass_fields__:
@@ -142,21 +149,17 @@ class AppSettings:
                      if isinstance(n, str) and isinstance(v, dict)}
         hidden = s.hidden_presets if isinstance(s.hidden_presets, list) else []
         s.hidden_presets = [n for n in dict.fromkeys(hidden) if isinstance(n, str) and n in s.presets]
-        if s.conflict_policy not in ("ask", "rename", "overwrite", "skip"):
-            s.conflict_policy = "ask"
-        if s.on_close not in ("ask", "save", "discard"):
-            s.on_close = "ask"
-        if s.update_checks not in ("ask", "on", "off"):
-            s.update_checks = "ask"
+        for k, allowed in CHOICES.items():
+            if getattr(s, k) not in allowed:
+                setattr(s, k, cls.__dataclass_fields__[k].default)
         return s
 
     def _import_old_merge_settings(self):
         """First run: carry over the old obs_merge.py Settings menu values."""
         if os.environ.get("TRIMMER_DATA_DIR"):
             return      # a separate settings folder (the tests): never read the real home folder's file
-        try:
-            old = json.loads(OLD_MERGE_SETTINGS.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        old = read_json(OLD_MERGE_SETTINGS)
+        if not isinstance(old, dict):
             return
         if isinstance(old.get("generate_clip_log"), bool):
             self.generate_clip_log = old["generate_clip_log"]

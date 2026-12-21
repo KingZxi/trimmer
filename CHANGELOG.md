@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.3 (unreleased)
+
+- A saved settings, queue or open clips file with a damaged byte in it no longer stops Trimmer from
+  opening. It uses the previous copy, or starts fresh. A setting Trimmer doesn't know, such as a
+  file type typed into the file by hand, goes back to its default instead of failing every job.
+
 ## 1.4.2 (2026-12-14)
 
 - A 10-bit (HDR) recording compressed with 10-bit off stays 10-bit no more: it's saved as plain

@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List
 
-from .util import app_data_dir, format_size, logs_dir, read_safely, write_safely
+from .util import app_data_dir, backup_path, format_size, logs_dir, read_json, write_safely
 
 QUEUE_FILE = "queue.json"
 
@@ -93,21 +93,15 @@ def save_queue(jobs_as_dicts):
 
 def load_queue():
     """The saved jobs; a file damaged by a crash falls back to the previous copy."""
-    p = _queue_path()
-    for read in (lambda: read_safely(p), lambda: p.with_name(p.name + ".bak").read_text(encoding="utf-8")):
-        try:
-            data = json.loads(read())
-        except (OSError, json.JSONDecodeError):
-            continue
-        return data if isinstance(data, list) else []
-    return []
+    data = read_json(_queue_path(), backup=True)
+    return data if isinstance(data, list) else []
 
 
 def clear_queue():
     """Forget the saved queue, its previous copy too (else load_queue would bring that back)."""
     with _queue_lock:
         p = _queue_path()
-        for f in (p, p.with_name(p.name + ".bak")):
+        for f in (p, backup_path(p)):
             try:
                 f.unlink()
             except OSError:

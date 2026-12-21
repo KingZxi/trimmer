@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
 
-from .util import app_data_dir, format_size, read_safely, write_safely
+from .util import app_data_dir, format_size, read_json, write_safely
 
 STATS_FILE = "stats.json"
 _lock = threading.Lock()
@@ -38,13 +38,7 @@ def _int(v):
 def load() -> Savings:
     """The stored totals; a missing or damaged file starts fresh."""
     s = Savings()
-    try:
-        data = json.loads(read_safely(path()))
-    except (OSError, ValueError):
-        try:            # damaged file (a crash mid-write): the previous copy
-            data = json.loads(path().with_name(STATS_FILE + ".bak").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return s
+    data = read_json(path(), backup=True)
     if not isinstance(data, dict):
         return s
     if isinstance(data.get("since"), str):

@@ -1,6 +1,7 @@
 """Small helpers shared by the whole engine: formatting, safe file
 handling and the per-user data folder."""
 
+import json
 import os
 import re
 import sys
@@ -139,9 +140,8 @@ def write_safely(path: Path, text: str) -> None:
         safe_unlink(tmp)
         raise
     if path.exists() and path.stat().st_size > 0:
-        bak = path.with_name(path.name + ".bak")
         try:
-            os.replace(path, bak)
+            os.replace(path, backup_path(path))
         except OSError:
             pass
     try:
@@ -151,16 +151,20 @@ def write_safely(path: Path, text: str) -> None:
         raise
 
 
-def read_safely(path: Path) -> str:
-    """The file's text, or its .bak copy when the file is missing, empty or unreadable. Raises OSError."""
-    path = Path(path)
-    try:
-        text = path.read_text(encoding="utf-8")
-        if text.strip():
-            return text
-    except OSError:
-        pass
-    return path.with_name(path.name + ".bak").read_text(encoding="utf-8")
+def backup_path(path: Path) -> Path:
+    """The previous copy write_safely keeps of a file."""
+    return Path(path).with_name(Path(path).name + ".bak")
+
+
+def read_json(path: Path, backup: bool = False):
+    """A JSON file's data, or None when it's missing or damaged (cut short, not JSON, or not even text).
+    `backup`: then use the previous copy write_safely kept."""
+    for p in (path, backup_path(path)) if backup else (path,):
+        try:
+            return json.loads(Path(p).read_text(encoding="utf-8"))
+        except (OSError, ValueError):       # ValueError: bad JSON, or bytes that aren't UTF-8
+            continue
+    return None
 
 
 def safe_unlink(path: Path, attempts: int = 8, delay: float = 0.25, wait=time.sleep) -> None:

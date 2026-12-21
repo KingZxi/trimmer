@@ -9,7 +9,7 @@ means Trimmer (or the PC) crashed, and what was open can be brought back.
 import json
 import os
 
-from .util import app_data_dir
+from .util import app_data_dir, read_json
 
 SESSION_FILE = "session.json"
 AUTOSAVE_FILE = "autosave.json"
@@ -41,10 +41,7 @@ def save_session(state: dict, p=None) -> bool:
 
 def load_session(p=None):
     """The saved state, or None when there is none or it can't be read."""
-    try:
-        data = json.loads((p or session_path()).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
+    data = read_json(p or session_path())
     return data if isinstance(data, dict) else None
 
 
