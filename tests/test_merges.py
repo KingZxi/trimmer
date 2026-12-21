@@ -10,6 +10,7 @@ from tests import fixtures as fx
 from tests.fixtures import ctx, fresh, opts
 from trimmer.core import ffmpeg as ff
 from trimmer.core.describe import gap_note
+from trimmer.core.encode import EncodeSettings
 from trimmer.core.jobs import JobResult, MergeJob, run_job
 
 
@@ -86,3 +87,22 @@ def test_a_session_of_one_replay_says_why_it_was_skipped(work):
     c, logs = ctx()
     r = run_job(MergeJob([str(clip)], options=opts(out, conflict_policy="skip")), c)
     assert r.status == "skipped" and any("already exists; skipped" in m for m in r.messages), (r.messages, logs)
+
+
+@pytest.mark.parametrize("codec, ext, mix", [("h264", "same", False), ("h265", ".mkv", True)])
+def test_a_target_size_is_kept_when_replays_match_exactly(work, codec, ext, mix):
+    """It was only used by the other merge method: replays matched frame by frame were encoded at
+    CRF 18 whatever size was asked for."""
+    clips = fx.shared_replays(work / "target_replays")[:4]
+    enc = EncodeSettings(mode="target_size", codec=codec, target_size_mb=2.0, preset="ultrafast", audio="96")
+    r, logs = merge(work, clips, f"out_target_{codec}", compress=True, encode=enc.to_dict(),
+                    mix_tracks=[0, 1] if mix else None, options={"container": ext})
+    assert r.status == "done", (r.messages, logs)
+    assert any("Exact overlap found" in line for line in logs)
+    assert 1.2 < r.out_bytes / 1024 ** 2 < 2.1, logs
+    info = ff.probe(r.outputs[0], use_cache=False)
+    plain, _ = merge(work, clips, f"out_target_plain_{codec}")
+    whole = ff.probe(plain.outputs[0], use_cache=False)
+    assert abs(info.duration - whole.duration) < 0.2
+    assert len(info.audio) == (3 if mix else 2)
+    assert any(line.startswith("Target 2 MB over") for line in logs)

@@ -302,7 +302,6 @@ def render(spans: List[Span], out_path: Path, *, encode: Optional[EncodeSettings
     encode=None -> stream copy (spans must already be keyframe-snapped and
     stream-compatible; audio mix/volume still works, re-encoding audio only).
     """
-    log = log or (lambda m: None)
     out_path = Path(out_path)
     total = sum(s.length for s in spans)
     first = spans[0].info
@@ -312,19 +311,17 @@ def render(spans: List[Span], out_path: Path, *, encode: Optional[EncodeSettings
         return _render_copy(spans, out_path, audio, include_video, mixed_label, total,
                             on_progress, cancel, container, tag)
 
-    if encode.mode == "target_size":
-        return _render_two_pass(spans, out_path, encode, audio, include_video, mixed_label, total,
-                                on_progress, cancel, container, log, normalize_audio, tag)
-
     args, maps_meta = _encode_inputs_and_filters(spans, encode, audio, include_video, normalize_audio)
+    out_args = _track_meta_args(first, maps_meta["out_tracks"], mixed_label) + _container_args(container, tag)
+    if encode.mode == "target_size":
+        return _two_pass(args, maps_meta, encode, first, total, out_path, out_args, on_progress, cancel, log)
+
     args += maps_meta["maps"]
     if include_video and first.has_video:
         args += video_codec_args(encode, first, quality=quality, container=container)
         if maps_meta["vf"]:
             args += ["-vf", ",".join(maps_meta["vf"])]
-    args += _audio_codec_args(encode, maps_meta, container)
-    args += _track_meta_args(first, maps_meta["out_tracks"], mixed_label)
-    args += _container_args(container, tag) + ["-y", str(out_path)]
+    args += _audio_codec_args(encode, maps_meta, container) + out_args + ["-y", str(out_path)]
     return ff.run_ffmpeg(args, total, on_progress, cancel, size_limit=size_limit, output_path=out_path)
 
 
@@ -532,10 +529,9 @@ def copy_audio_maps(first: MediaInfo, audio: AudioPlan, selected: List[int], con
     return parts, _maps(labels), out_tracks, ["-c:a", "aac", "-b:a", "192k"]
 
 
-def encode_join_args(encode: EncodeSettings, info: MediaInfo, audio: AudioPlan, selected: List[int],
-                     audio_input: int, quality: Optional[int], container: str):
-    """Maps, filters and codecs that encode an exact packet join: input 0 holds its picture,
-    input audio_input its sound (0 when it has none). Returns (args, the output's audio tracks)."""
+def join_maps(encode: EncodeSettings, info: MediaInfo, audio: AudioPlan, selected: List[int], audio_input: int):
+    """Filters and maps to encode an exact packet join: input 0 holds its picture, input audio_input
+    its sound (0 when it has none). Returns (args, what encode_join needs to know about them)."""
     parts, vmap = [], "0:v:0"
     vf = video_filters(encode, info)
     if vf:
@@ -544,12 +540,25 @@ def encode_join_args(encode: EncodeSettings, info: MediaInfo, audio: AudioPlan, 
     aparts, alabels, out_tracks = ([], [], []) if not audio_input else \
         audio_mix_graph(audio, selected, {t: f"[{audio_input}:a:{t}]" for t in selected})
     parts += aparts
-    args = (["-filter_complex", ";".join(parts)] if parts else []) + ["-map", vmap] + _maps(alabels)
+    return (["-filter_complex", ";".join(parts)] if parts else []), {
+        "maps": ["-map", vmap] + _maps(alabels), "vf": [], "out_tracks": out_tracks,
+        "audio_filtered": bool(aparts), "src_codecs": [info.audio[t].codec for t in selected]}
+
+
+def encode_join(args: List[str], meta: dict, out_path: Path, *, encode: EncodeSettings, info: MediaInfo,
+                quality: Optional[int], total: float, out_args: List[str],
+                on_progress: Callable[[Progress], None] = None, cancel: CancelToken = None,
+                size_limit: int = None, log: Callable[[str], None] = None) -> RunResult:
+    """Encode an exact packet join to out_path: `args` are its inputs and join_maps' filters, `meta`
+    the rest of join_maps' answer, out_args what goes just before the output file."""
+    container = Path(out_path).suffix.lower()
+    out_args = _track_meta_args(info, meta["out_tracks"], "Mixed") + out_args
+    if encode.mode == "target_size":
+        return _two_pass(args, meta, encode, info, total, out_path, out_args, on_progress, cancel, log)
+    args = args + meta["maps"]
     args += video_codec_args(encode, info, quality=quality if quality is not None else 18, container=container)
-    args += _audio_codec_args(encode, {"out_tracks": out_tracks, "audio_filtered": bool(aparts),
-                                       "src_codecs": [info.audio[t].codec for t in selected]}, container)
-    args += _track_meta_args(info, out_tracks, "Mixed")
-    return args, out_tracks
+    args += _audio_codec_args(encode, meta, container) + out_args + ["-y", str(out_path)]
+    return ff.run_ffmpeg(args, total, on_progress, cancel, size_limit=size_limit, output_path=out_path)
 
 
 def _render_copy(spans, out_path, audio: AudioPlan, include_video, mixed_label, total,
@@ -606,14 +615,17 @@ def _render_copy(spans, out_path, audio: AudioPlan, include_video, mixed_label, 
         return ff.run_ffmpeg(args, total, on_progress, cancel, output_path=out_path)
 
 
-def _render_two_pass(spans, out_path, encode, audio, include_video, mixed_label, total,
-                     on_progress, cancel, container, log, normalize_audio, tag: str = "") -> RunResult:
-    first = spans[0].info
-    args, meta = _encode_inputs_and_filters(spans, encode, audio, include_video, normalize_audio)
+def _two_pass(args: List[str], meta: dict, encode: EncodeSettings, info: MediaInfo, total: float, out_path: Path,
+              out_args: List[str], on_progress, cancel, log) -> RunResult:
+    """Encode to a target file size: `args` are the inputs and filters, `meta` their maps and what
+    they carry (see _encode_inputs_and_filters), out_args what goes just before the output file."""
+    container = Path(out_path).suffix.lower()
     n_audio = len(meta["out_tracks"])
     audio_kbps = audio_bitrate_kbps(encode, default=128) * n_audio
     vkbps = target_video_bitrate(encode, total, audio_kbps)
-    log(f"Target {encode.target_size_mb:g} MB over {total:.1f}s: video {vkbps} kbps, audio {audio_kbps} kbps total")
+    if log:
+        log(f"Target {encode.target_size_mb:g} MB over {total:.1f}s: video {vkbps} kbps, "
+            f"audio {audio_kbps} kbps total")
     enc_args = _audio_codec_args(encode, meta, container)
     if encode.audio == "copy" and n_audio:
         enc_args = ["-c:a", "aac", "-b:a", "128k"]
@@ -637,17 +649,16 @@ def _render_two_pass(spans, out_path, encode, audio, include_video, mixed_label,
             # x265's ':'-separated params never see a Windows drive letter.
             # Pass 1 maps the same streams as pass 2 (a filter graph with
             # unmapped outputs is an error); the audio work is thrown away.
-            p1 = args + meta["maps"] + video_codec_args(encode, first, bitrate_kbps=vkbps, pass_no=1,
+            p1 = args + meta["maps"] + video_codec_args(encode, info, bitrate_kbps=vkbps, pass_no=1,
                                                         passlog="pass", container=container)
             p1 += vf + (["-c:a", "aac", "-b:a", "64k"] if n_audio else []) + ["-f", "null", "-"]
             r = ff.run_ffmpeg(p1, total, half(1), cancel, cwd=td)
             if not r.ok:
                 return r
         p2 = args + meta["maps"] + video_codec_args(
-            encode, first, bitrate_kbps=vkbps, pass_no=2 if two_pass else None,
+            encode, info, bitrate_kbps=vkbps, pass_no=2 if two_pass else None,
             passlog="pass", container=container) + vf + enc_args
-        p2 += _track_meta_args(first, meta["out_tracks"], mixed_label)
-        p2 += _container_args(container, tag) + ["-y", str(Path(out_path).resolve())]
+        p2 += out_args + ["-y", str(Path(out_path).resolve())]
         return ff.run_ffmpeg(p2, total, half(2) if two_pass else on_progress, cancel,
                              output_path=Path(out_path).resolve(), cwd=td)
 

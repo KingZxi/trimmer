@@ -9,7 +9,7 @@ from .. import ffmpeg as ff
 from .. import merge as mg
 from .. import packets as pk
 from ..encode import EncodeSettings, resolve_quality
-from ..render import AudioPlan, encode_join_args, output_ext
+from ..render import AudioPlan, encode_join, join_maps, output_ext
 from ..tag import tag_args
 from ..util import format_hms_ms, sanitize_filename
 from .checks import _gap_section, _piece_windows
@@ -118,14 +118,15 @@ def _packet_output(job, ctx, pj: pk.PacketJoin, folder: Path, stem: str, ext: st
                      if enc is not None and enc.mode == "lossy" else (None, None))
         label = _qlabel(opts, enc, q, method) if enc is not None else ""
         e = enc or EncodeSettings.from_dict(EXACT_SETTINGS.to_dict())
-        codec_args, out_tracks = encode_join_args(e, info, audio, selected, a_in, q, ext)
-        args = inputs + codec_args + faststart + tag_args(_merge_tag(job, info.trimmer_tag, audio, n_avail, enc, q))
+        graph, meta = join_maps(e, info, audio, selected, a_in)
+        out_args = faststart + tag_args(_merge_tag(job, info.trimmer_tag, audio, n_avail, enc, q))
 
         def compressed(limit: Optional[int]) -> Path:
             return _save(ctx, claim(label),
-                         lambda part: ff.run_ffmpeg(args + ["-y", str(part)], total, ctx.reporter(stage), ctx.cancel,
-                                                    size_limit=limit, output_path=part),
-                         expected=total, n_audio=len(out_tracks), date_source=date_src,
+                         lambda part: encode_join(inputs + graph, meta, part, encode=e, info=info, quality=q, total=total,
+                                                  out_args=out_args, on_progress=ctx.reporter(stage),
+                                                  cancel=ctx.cancel, size_limit=limit, log=ctx.log),
+                         expected=total, n_audio=len(meta["out_tracks"]), date_source=date_src,
                          frames=(info.fps, _piece_windows(pj)))
 
         final = _keep_smaller(ctx, _merge_rule(enc, audio, pj.copy_bytes), compressed, lambda: copy(NOT_COMPRESSED),

@@ -15,6 +15,8 @@
 - Cancelling a smart cut while its joins were being checked left a hidden ".part" file behind.
 - Auto 3, auto settings and their estimates are up to three times quicker on ffmpeg builds that measure
   with VMAF: it now uses up to 8 processor cores instead of one. The scores are the same.
+- A target file size (Discord 10 MB, Share 25 MB) is now used when replays are merged frame by frame.
+  It was ignored there and the merge was saved at CRF 18, usually far too big.
 
 ## 1.4.2 (2026-12-14)
 
