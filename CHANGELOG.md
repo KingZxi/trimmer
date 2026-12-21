@@ -9,6 +9,8 @@
   Delete originals on. That's a replay that couldn't be read, or an audio track that isn't in every
   replay. Before, it said Done and could then delete them.
 - A session with only one replay now says why nothing was saved when its name was already taken.
+- A lossless trim that starts on a black or still screen no longer fails with "output starts late" when
+  the same picture was already in the recording earlier.
 
 ## 1.4.2 (2026-12-14)
 

@@ -12,21 +12,25 @@ from ..render import Span
 from ..util import format_hms_ms, safe_unlink
 
 
-def check_copy_trim(source: Path, out: Path, want_start: float, want_end: float) -> Optional[str]:
+def check_copy_trim(source: Path, out: Path, want_start: float, want_end: float,
+                    cancel: CancelToken = None) -> Optional[str]:
     """For a stream-copied single-span trim: the output's packets must be an
     unbroken run of the source's packets covering [want_start, want_end]."""
     if Path(source).suffix.lower() in (".ts", ".m2ts", ".mts"):
         return None   # MPEG-TS stores the picture data differently from MP4/MKV: no byte match possible
-    src = pk.read_packets(source, "video")
-    got = pk.read_packets(out, "video")
+    src = pk.read_packets(source, "video", cancel)
+    got = pk.read_packets(out, "video", cancel)
     if not src.hashes or not got.hashes:
         return None   # can't check (unusual codec); the duration check still ran
-    try:
-        i = src.hashes.index(got.hashes[0])
-    except ValueError:
+    # The same picture can be in the source more than once (a black or still loading screen), so the
+    # first match needn't be where the copy started: try them all, nearest the wanted start first.
+    starts = sorted((i for i, h in enumerate(src.hashes) if h == got.hashes[0]),
+                    key=lambda i: abs(src.pts[i] - want_start))
+    if not starts:
         return "output doesn't start on a frame from the source"
-    if src.hashes[i:i + len(got)] != got.hashes:
-        return pk.compare(src.hashes[i:i + len(got)], got.hashes)
+    i = next((i for i in starts if src.hashes[i:i + len(got)] == got.hashes), None)
+    if i is None:
+        return pk.compare(src.hashes[starts[0]:starts[0] + len(got)], got.hashes)
     first_pts = src.pts[i]
     last = max(src.pts[i:i + len(got)])
     frame = 1.0 / 60

@@ -10,9 +10,10 @@ from tests import fixtures as fx
 from tests.fixtures import ctx, fresh, opts
 from trimmer.core import encode as en
 from trimmer.core import ffmpeg as ff
+from trimmer.core import packets as pk
 from trimmer.core import peek
 from trimmer.core.encode import EncodeSettings, kept_ranges, sample_windows
-from trimmer.core.jobs import ClipJob, MergeJob, run_job
+from trimmer.core.jobs import ClipJob, MergeJob, check_copy_trim, run_job
 from trimmer.core.settings import AppSettings
 from trimmer.core.util import sanitize_filename, write_safely
 
@@ -359,3 +360,33 @@ def test_lossless_sound_waits_for_a_piece_that_starts_after_its_first_packet(mon
     assert abs(render._concat_lead(Path("piece.mka"), 0.004) - 0.004) < 1e-9
     monkeypatch.setattr(ff, "run_quiet", lambda cmd, **k: SimpleNamespace(stdout="not json"))
     assert render._concat_lead(Path("piece.mka"), 0.004) == 0.004
+
+
+# ------------------------------------------------- the same picture twice in a recording
+
+def test_a_lossless_trim_can_start_on_a_picture_seen_before(work):
+    """Black (or a still menu) at 0-4 s and again at 8-12 s, encoded the same both times. The check
+    looked for the trim's first frame from the start of the recording, found the first black screen,
+    and failed a trim that was fine."""
+    black = "testsrc2=s=320x180:r=30:d=16,drawbox=c=black:t=fill:enable='lt(t,4)+between(t,8,11.99)'"
+    made = fx._made("black twice.mp4", ["-f", "lavfi", "-i", black, "-f", "lavfi", "-i", "sine=f=440:r=48000:d=16"],
+                    ["-c:v", "libx264", "-preset", "veryfast", "-qp", "23", "-g", "30", "-x264-params", "scenecut=0",
+                     "-c:a", "aac", "-b:a", "96k"])
+    src = fx._copied(made, work / "black_twice" / "Black twice.mp4")
+    hashes = pk.read_packets(src, "video").hashes
+    assert hashes.index(hashes[9 * 30]) < 4 * 30, "the two black parts should be encoded the same"
+    out = fresh(work, "out_black_twice")
+    c, logs = ctx()
+    r = run_job(ClipJob(str(src), segments=[(9.2, 15.0)], options=opts(out)), c)
+    assert r.status == "done", (r.messages, logs)
+    assert abs(ff.probe(r.outputs[0], use_cache=False).duration - 6.0) < 0.2
+
+
+def test_the_trim_check_still_catches_a_wrong_start(work):
+    src = fx.single_clip(work / "single")
+    out = fresh(work, "out_wrong_start")
+    r = run_job(ClipJob(str(src), segments=[(6.0, 12.0)], options=opts(out)), ctx()[0])
+    st = ff.probe(src).start_time
+    assert check_copy_trim(src, Path(r.outputs[0]), 6.0 + st, 12.0 + st) is None
+    assert "after the requested start" in check_copy_trim(src, Path(r.outputs[0]), 2.0 + st, 12.0 + st)
+    assert "before the requested end" in check_copy_trim(src, Path(r.outputs[0]), 6.0 + st, 18.0 + st)
