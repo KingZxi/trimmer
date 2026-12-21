@@ -5,6 +5,7 @@ import threading
 
 import pytest
 
+from trimmer import __version__
 from trimmer.core import journal, savings, session, settings
 from trimmer.core.settings import AppSettings
 
@@ -88,3 +89,18 @@ def test_choices_the_settings_file_got_wrong_become_the_default(data):
     (data / "settings.json").write_text(json.dumps(dict.fromkeys(good, "pancake")), encoding="utf-8")
     s = AppSettings.load()
     assert {k: getattr(s, k) for k in good} == {k: getattr(AppSettings(), k) for k in good}
+
+
+def test_the_run_log_says_what_ran_and_why_it_failed(data):
+    """Enough to find out what went wrong from the file alone: versions, each job's settings (put in
+    by the queue), the whole reason with ffmpeg's own output, and every way a job can end."""
+    log = journal.RunLog()
+    log.record("Good.mp4", "done", "[Trim 1 part]   done", 100, 40)
+    log.record("Bad.mp4", "failed", "[No re-encode]   Saving failed: the disk is full.\n\nffmpeg's output:\n" + "x" * 300)
+    log.record("Stopped.mp4", "cancelled", "cancelled by user")
+    log.write("Status: COMPLETED")
+    text = log.path.read_text(encoding="utf-8")
+    assert f"Trimmer {__version__}, ffmpeg version" in text.splitlines()[1]
+    assert "ffmpeg's output:" in text and "x" * 300 in text
+    for line in ("Jobs attempted:  3", "Done:            1", "Failed:          1", "Cancelled:       1"):
+        assert line in text, text

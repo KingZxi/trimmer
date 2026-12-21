@@ -29,6 +29,8 @@
   opened.
 - Cancel and Pause now also reach the checks that read a whole long file, and a merge that is
   compressed no longer reads its replays twice for them.
+- Run logs now say which Trimmer and ffmpeg made them, what each job was set to do and the whole reason a
+  job failed, and they count cancelled jobs.
 
 ## 1.4.2 (2026-12-14)
 

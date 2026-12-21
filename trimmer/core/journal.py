@@ -21,6 +21,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import List
 
+from .. import __version__
+from .ffmpeg import ffmpeg_version
 from .util import app_data_dir, backup_path, format_size, logs_dir, read_json, write_safely
 
 QUEUE_FILE = "queue.json"
@@ -35,16 +37,17 @@ def _fsync_write(path: Path, text: str):
 
 
 class RunLog:
-    def __init__(self, settings_line: str = ""):
+    def __init__(self):
         stamp = datetime.now().strftime("%Y-%m-%d %H-%M-%S")
         self.path = logs_dir() / f"log ({stamp}).txt"
-        self.settings_line = settings_line
+        self.about = f"Trimmer {__version__}, {ffmpeg_version()}, {platform.platform()}"
         self.entries = []
         self.totals = {"attempted": 0, "done": 0, "reverted": 0, "failed": 0, "skipped": 0,
                        "cancelled": 0, "in_bytes": 0, "out_bytes": 0}
 
     def record(self, name: str, status: str, text: str, in_bytes: int = 0, out_bytes: int = 0):
-        self.entries.append((name, f"{status.upper():<9} {text}"))
+        # A failure's text goes on with ffmpeg's own output, one indented line each.
+        self.entries.append((name, f"{status.upper():<9} " + text.strip().replace("\n", "\n        ")))
         self.totals["attempted"] += 1
         self.totals[status] = self.totals.get(status, 0) + 1
         self.totals["in_bytes"] += in_bytes
@@ -54,7 +57,7 @@ class RunLog:
         t = self.totals
         saved = t["in_bytes"] - t["out_bytes"]
         pct = (saved / t["in_bytes"] * 100) if t["in_bytes"] else 0.0
-        lines = ["Trimmer Run Log", f"Settings: {self.settings_line}", "", status_line, "", "Jobs:"]
+        lines = ["Trimmer Run Log", self.about, "", status_line, "", "Jobs:"]
         if self.entries:
             w = max(len(n) for n, _ in self.entries)
             lines += [f"  {n.ljust(w)}   {r}" for n, r in self.entries]
@@ -66,6 +69,7 @@ class RunLog:
                   f"  Reverted:        {t['reverted']}",
                   f"  Failed:          {t['failed']}",
                   f"  Skipped:         {t['skipped']}",
+                  f"  Cancelled:       {t['cancelled']}",
                   f"  Input size:      {format_size(t['in_bytes'])}",
                   f"  Output size:     {format_size(t['out_bytes'])}",
                   f"  Space saved:     {format_size(saved)} ({pct:.1f}%)"]

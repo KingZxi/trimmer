@@ -15,6 +15,7 @@ from PySide6.QtCore import QThread, Signal
 
 from ..core import jobs as J
 from ..core import savings
+from ..core.describe import describe
 from ..core.ffmpeg import Cancelled, CancelToken
 from ..core.journal import RunLog, save_queue
 from ..core.util import format_size, recycle_or_delete, same_file
@@ -175,7 +176,7 @@ class QueueRunner(QThread):
         self.item_log.emit(item.id, msg)
 
     def run(self):
-        runlog = RunLog("per-job settings (see each job)")
+        runlog = RunLog()
         runlog.write("Status: IN PROGRESS -- starting")
         cancelled = False
         while not self.cancel_all:
@@ -215,11 +216,12 @@ class QueueRunner(QThread):
                 item.result = res
                 item.status = res.status
                 text = {"done": "done", "reverted": "kept original (compressed would be larger)",
-                        "skipped": "skipped", "failed": "; ".join(res.messages)[:200]}.get(res.status, res.status)
+                        "skipped": "skipped", "failed": "; ".join(res.messages)}.get(res.status, res.status)
                 if res.in_bytes and res.out_bytes:
                     text += f"   {format_size(res.in_bytes)} -> {format_size(res.out_bytes)}"
                 if res.warnings:
                     text += "   " + "; ".join(res.warnings)
+                text = f"[{describe(item.job)}]   {text}"
                 runlog.record(item.job.title, res.status, text, res.in_bytes, res.out_bytes)
             except Cancelled:
                 item.status = "cancelled"

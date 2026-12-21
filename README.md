@@ -123,7 +123,7 @@ The full guide, tab by tab, is in [docs/guide.md](docs/guide.md).
   process a file twice.
 - Settings, logs and crash reports are kept in `%APPDATA%\Trimmer`
   (`Logs` holds one log per run). Logs and crash reports older than 30 days
-  are deleted when Trimmer starts; Settings > App changes the age, turns
+  are deleted when Trimmer starts; Settings > General changes the age, turns
   it off, or deletes them all now.
 
 ## Project layout

@@ -523,7 +523,7 @@ class MainWindow(QMainWindow):
             clear_queue()
 
     def _close_choice(self, has_state: bool):
-        """save | discard | cancel, from the On close setting or by asking."""
+        """save | discard | cancel, from the "Open work on close" setting or by asking."""
         if not has_state:
             return "discard"
         mode = self.settings.on_close

@@ -11,7 +11,7 @@ Drop in one clip or hundreds, either as files or whole folders. For each clip yo
   as many parts as you like to cut out the middle. Space plays, Left/Right
   step one frame, J/L jump 5 seconds, and Delete removes the selected part.
   The timeline shows thumbnails and the audio waveform, so the kill or the
-  shout is easy to spot (turn off in Settings → App).
+  shout is easy to spot (turn off in Settings → General).
 - **Choose audio tracks**: keep any of them, or mix them into one track so
   phones and Discord can hear everything. The separate tracks can be kept too.
 - **Sort the list**: click a column header (Name, Length, Size, ...) to sort
@@ -175,7 +175,7 @@ Replay merge or jobs left in the queue, it asks whether to save them. Saved,
 they come back on the next start: each clip's kept parts and output name, the
 replay sessions with their ticks and custom names, and the waiting jobs
 (started automatically only if "Start jobs automatically" is on). Tick
-"Remember my choice" or set **On close** in Settings to stop being asked.
+"Remember my choice" or set **Open work on close** in Settings → General to stop being asked.
 Files that have moved are skipped and listed.
 
 ### Damaged recordings
