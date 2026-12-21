@@ -575,7 +575,7 @@ class MainWindow(QMainWindow):
         for t in self.tasks + self.clips.tasks + self.merge.tasks + list(self.merge.watcher._checking.values()):
             if t.isRunning():
                 t.wait(3000)
-        self.clips.player.stop()
+        self.clips.stop_player()
         # Anything still running (a look-up that didn't finish in time, a
         # quality trial) is ended now, so no ffmpeg keeps going after Trimmer.
         ff.kill_all()

@@ -3,7 +3,7 @@
 import hashlib
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QFrame,
                                QGroupBox, QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QMenu, QMessageBox,
@@ -772,9 +772,8 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
     # ------------------------------------------------------------- preview
     def _load(self, e):
         self.current = e
-        self.player.stop()
+        self.open_in_player(e.path.resolve() if e else None)
         if e is None:
-            self.player.setSource(QUrl())
             self.timeline.set_state(duration=0, position=0, segments=[], pending_in=None, snaps=[])
             self.timeline.set_peek([], [])
             self.seg_list.clear()
@@ -782,7 +781,6 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
             self.seg_list.hide()
             self.trim_info.setText("Select one clip to preview and trim it." if self.entries else "")
             return
-        self.player.setSource(QUrl.fromLocalFile(str(e.path.resolve())))
         self.timeline.set_state(duration=e.info.duration, position=0, segments=e.segments,
                                 pending_in=None, snaps=[])
         self.timeline.set_peek([], [])

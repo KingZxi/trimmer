@@ -3,7 +3,7 @@ or to watch a merged preview of a whole session."""
 
 import shutil
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QDialog, QPushButton, QVBoxLayout, QWidget
 
@@ -93,7 +93,7 @@ class PreviewDialog(PlayerControls, QDialog):
         self.full = FullScreen(self.stage, self.video, keys, title, parent=self)
         for key, fn in keys + (("F11", lambda: self.full.toggle()),):
             QShortcut(QKeySequence(key), self, activated=fn)
-        self.player.setSource(QUrl.fromLocalFile(str(path)))
+        self.open_in_player(path)
         if info is not None:
             self.timeline.set_state(duration=info.duration, snaps=self.marks)
         self._open = True
@@ -142,8 +142,7 @@ class PreviewDialog(PlayerControls, QDialog):
         self._open = False
         self.full.leave()
         self.closed.emit()
-        self.player.stop()
-        self.player.setSource(QUrl())       # release the file before deleting it
+        self.open_in_player(None)                # release the file before deleting it
         if self.temp_dir:
             d = self.temp_dir
             QTimer.singleShot(500, lambda: shutil.rmtree(d, ignore_errors=True))

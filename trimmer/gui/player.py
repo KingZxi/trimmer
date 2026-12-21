@@ -3,6 +3,8 @@ Clips tab's preview and in the clip viewer window."""
 
 import math
 
+from PySide6.QtCore import QObject, QUrl, Signal
+
 from ..core.util import format_hms_ms
 from .audio_device import follow_default_output
 # Qt's player, or the silent frame fallback when Windows blocks its DLLs
@@ -16,6 +18,16 @@ def frame_step(position_ms: int, frames: int, fps: float) -> int:
     the same picture now and then. Exactly where a frame starts, the player still shows the one before."""
     n = max(0, math.ceil(position_ms * fps / 1000 - 1e-6) - 1) + frames
     return math.floor(n * 1000 / fps + 1e-6) + 1 if n > 0 else 0
+
+
+class _Calls(QObject):
+    """Stopping the player and changing its file, sent as signals instead of called.
+
+    Both take apart what was playing, partly on the player's own sound thread, which needs Python's
+    lock (the GIL) to finish. A direct call keeps that lock while it waits for the thread, so closing
+    a preview just as its sound started could freeze Trimmer for good. A signal lets go of the lock."""
+    stop = Signal()
+    source = Signal(QUrl)
 
 
 class PlayerControls:
@@ -33,8 +45,19 @@ class PlayerControls:
             self.player.setAudioOutput(self.audio_out)
             follow_default_output(self.audio_out)     # don't stay on the device it started on
         self.player.setVideoOutput(self.video)
+        self._calls = _Calls(self)
+        self._calls.stop.connect(self.player.stop)
+        self._calls.source.connect(self.player.setSource)
         self.player.playbackStateChanged.connect(self._show_playing)
         self.player.tracksChanged.connect(self._tracks_changed)
+
+    def stop_player(self):
+        self._calls.stop.emit()
+
+    def open_in_player(self, path=None):
+        """Stop, and have the player open `path`, or nothing (which lets go of the file it had)."""
+        self.stop_player()
+        self._calls.source.emit(QUrl.fromLocalFile(str(path)) if path else QUrl())
 
     def _is_playing(self) -> bool:
         return self.player.playbackState() == QMediaPlayer.PlayingState
