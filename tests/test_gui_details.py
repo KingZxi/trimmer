@@ -341,3 +341,27 @@ def test_marks_keep_the_pictures_shown_when_they_were_set(name, real_player):
     finally:
         c.player = player
         w.close()
+
+
+def test_the_pc_stays_awake_only_while_the_queue_works(monkeypatch):
+    calls = []
+    monkeypatch.setattr(main_window, "keep_awake", calls.append)
+    w = open_window("out_awake")
+    q = w.queue
+    q.add_jobs([ClipJob(str(gameplay_clip()), compress=True, encode=EncodeSettings(preset="slow").to_dict(),
+                        options=JobOptions(output_dir=str(WORK / "out_awake")))])
+    pump(10, lambda: q._est_task is None or not q._est_task.isRunning())
+    assert not any(calls)
+    q.start()
+    pump(10, lambda: calls[-1])
+    assert calls[-1]
+    q.pause()
+    pump(5, lambda: not calls[-1])
+    assert not calls[-1], "paused"
+    q.start_or_resume()
+    pump(5, lambda: calls[-1])
+    assert calls[-1]
+    pump(60, lambda: q.items[0].status == "done" and not q.is_running())
+    pump(0.3)
+    assert q.items[0].status == "done" and not calls[-1]
+    w.close()

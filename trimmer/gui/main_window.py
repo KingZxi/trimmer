@@ -24,7 +24,7 @@ from .merge_tab import PREVIEW_PREFIX, MergeTab
 from .queue_tab import QueueTab
 from .help import GETTING_STARTED, SHORTCUTS, HelpDialog
 from .settings_dialog import SettingsDialog, TipsDialog
-from .system_hooks import QueueGuard
+from .system_hooks import QueueGuard, keep_awake
 from .updates import Updater, open_releases_page
 from .widgets import apply_theme, label
 from .worker import start_task
@@ -109,6 +109,7 @@ class MainWindow(QMainWindow):
         for tab in (self.clips, self.merge, self.queue):
             tab.status.connect(self.show_status)
         self.queue.running_changed.connect(self._running)
+        self.queue.jobs_changed.connect(lambda: keep_awake(self.queue.is_busy()))
         self.queue.jobs_changed.connect(self.clips.refresh_queue_notes)
         self.queue.jobs_changed.connect(self.merge.refresh_queue_notes)
 

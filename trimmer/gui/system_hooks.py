@@ -1,5 +1,5 @@
 """Windows-only helpers for the queue: is a game full screen, a global
-pause/resume key, and the pause/resume chimes. Everything here is plain
+pause/resume key, the pause/resume chimes, and staying awake. Everything here is plain
 Win32 through ctypes (no keyboard hooks, nothing that reads other programs'
 input), and does nothing on other systems."""
 
@@ -273,6 +273,20 @@ def play_chime(kind: str):
             winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT)
     except (OSError, RuntimeError):
         pass
+
+
+# --------------------------------------------------------------------------
+# Staying awake
+# --------------------------------------------------------------------------
+
+def keep_awake(on: bool):
+    """Stop Windows putting the PC to sleep for lack of mouse and keyboard use, as video players do, or
+    let it again. The screen can still turn off, and Sleep in the Start menu still works. Windows ties
+    this to the thread that asks and drops it when Trimmer ends, so always call it on the GUI thread."""
+    if IS_WINDOWS:
+        import ctypes
+        state = 0x80000000 | (0x00000001 if on else 0)      # ES_CONTINUOUS, ES_SYSTEM_REQUIRED
+        ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint(state))
 
 
 # --------------------------------------------------------------------------

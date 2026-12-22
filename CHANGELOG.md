@@ -5,6 +5,8 @@
 - A part now starts and ends on exactly the pictures you saw when you pressed I and O, however it's saved.
   Before, a compressed clip started one frame late, and a smart cut left out the last one. Splitting a clip
   at the playhead no longer repeats a frame when the parts are re-encoded.
+- Windows no longer puts the PC to sleep in the middle of the queue. The screen can still turn off, and a
+  paused or finished queue lets it sleep as usual.
 - A saved settings, queue or open clips file with a damaged byte in it no longer stops Trimmer from
   opening. It uses the previous copy, or starts fresh. A setting Trimmer doesn't know, such as a
   file type typed into the file by hand, goes back to its default instead of failing every job.

@@ -156,6 +156,8 @@ Jobs run one at a time, top to bottom.
   a finished job to open it, show it in its folder, or copy its path.
 - **When the queue finishes**: do nothing, open the output folder, or put the
   PC to sleep (after a 30-second countdown you can cancel).
+- While jobs are running, Windows won't put the PC to sleep on its own. The
+  screen can still turn off, and a paused or finished queue lets it sleep again.
 - **Space saved** (bottom of the tab) is a running, approximate total of the
   disk space freed by jobs that deleted their originals, plus how much smaller
   all outputs are than their sources. If you delete originals yourself, turn on

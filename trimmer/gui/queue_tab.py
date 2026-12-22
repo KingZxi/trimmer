@@ -226,6 +226,11 @@ class QueueTab(QWidget):
     def is_running(self):
         return self.runner is not None and self.runner.isRunning()
 
+    def is_busy(self) -> bool:
+        """Working through the queue: a job is running and not paused, or auto settings are being
+        chosen for jobs that start right after."""
+        return (self.is_running() and not self.paused) or (self._start_when_ready and self._choosing() > 0)
+
     def _buttons(self):
         running = self.is_running()
         waiting = any(i.status == "queued" for i in self.items)
