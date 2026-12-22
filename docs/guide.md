@@ -180,6 +180,9 @@ replay sessions with their ticks and custom names, and the waiting jobs
 "Remember my choice" or set **Open work on close** in Settings → General to stop being asked.
 Files that have moved are skipped and listed.
 
+Only one Trimmer runs at a time: starting it again shows the window that's already open, and adds
+any files you started it with (dropped on its icon, for example).
+
 ### Damaged recordings
 
 If a recording can't be read past some point (after a crash, or a bad spot on the drive), a

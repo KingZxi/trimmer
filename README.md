@@ -136,6 +136,7 @@ trimmer/core/           the engine (no Qt): probing, rendering, jobs
   render.py             turning "these spans of these files" into one output
   smartcut.py           frame-exact trims that re-encode only around each cut
   packets.py            exact replay joins by matching encoded packets
+  rescue.py             finding what can still be read in a damaged recording
   merge.py              grouping replays into sessions, the fallback join, info files
   jobs/                 what the queue runs: clip and replay merge jobs, saving and
                         checking each output, deleting originals
