@@ -1,7 +1,6 @@
 """Clips tab: drop clips in, preview, mark trims, choose what to save."""
 
 import hashlib
-import math
 from pathlib import Path
 
 from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, Signal
@@ -819,7 +818,9 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
         e = self.current
         if not e:
             return
-        out = min(self.shown_picture()[1], e.info.duration or math.inf)
+        out, length = self.shown_picture()[1], e.info.duration
+        if length and max(out, self.player.position() / 1000) >= length - 0.002:
+            out = length        # the last picture: the part runs to the very end, which can be copied as it is
         start = self.timeline.pending_in
         if start is None:
             start = max([b for _, b in e.segments if b is not None and b <= out] or [0.0])

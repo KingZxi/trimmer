@@ -13,6 +13,7 @@ import pytest
 from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QImage
 
+from tests import fixtures as fx
 from tests.gui_helpers import ROOT, WORK, gameplay_clip, obs_stream, pump, window
 from trimmer.core import ffmpeg as ff
 from trimmer.core.encode import EncodeSettings
@@ -340,6 +341,33 @@ def test_marks_keep_the_pictures_shown_when_they_were_set(name, real_player):
                     assert start == first and end in (last, last + 1), (how, a, b, seg)
                 else:
                     assert (start, end, len(got)) == (first, last, last - first + 1), (how, a, b, seg)
+            c.clear_segments()
+    finally:
+        c.player = player
+        w.close()
+
+
+@pytest.mark.parametrize("fps", [30, 60])
+def test_marking_the_last_picture_keeps_the_very_end(fps):
+    """O on the last picture ended the part 1 ms before the end of the video, so a frame-exact cut
+    re-encoded its last seconds instead of copying them."""
+    src = WORK / "marks" / f"end{fps}.mp4"
+    src.parent.mkdir(exist_ok=True)
+    fx.run("-f", "lavfi", "-i", f"testsrc2=s=160x90:r={fps}:d=6", "-c:v", "libx264", "-preset", "ultrafast",
+           "-g", str(fps), str(src))
+    w = open_window("out_end")
+    c = w.clips
+    c.add_paths([src])
+    pump(10, lambda: c.entries)
+    c.table.selectRow(0)
+    player, length = c.player, c.current.info.duration
+    try:
+        for ms, at_end in ((length * 1000, True), (length * 1000 - 5, True), (length * 1000 - 1500 / fps, False)):
+            c.player = SimpleNamespace(position=lambda ms=int(ms): ms, playbackState=lambda: None)
+            c.timeline.set_state(pending_in=2.0)
+            c.mark_out()
+            assert (c.current.segments == [(2.0, length)]) == at_end, (ms, c.current.segments)
+            assert at_end or c.current.segments[0][1] == pytest.approx(length - 1 / fps, abs=0.0021)
             c.clear_segments()
     finally:
         c.player = player
