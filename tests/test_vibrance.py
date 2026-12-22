@@ -23,7 +23,8 @@ def muted_clip(folder, name="Muted.mp4", seconds=4):
                         "gradients=s=1280x720:r=30:c0=0x806a5a:c1=0x5a7a8a:c2=0x6a8a5a:c3=0x8a5a7a:"
                         f"nb_colors=4:speed=0.02:d={seconds}",
                         "-f", "lavfi", "-i", f"sine=f=440:d={seconds}",
-                        "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                        "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:"
+                        "colorspace=bt709:color_primaries=bt709:color_trc=bt709",      # (2026 builds go by the pictures')
                         "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
                         "-c:v", "libx264", "-crf", "14", "-preset", "veryfast", "-g", "30",
                         "-c:a", "aac", "-shortest", str(p)], check=True, stdin=subprocess.DEVNULL)

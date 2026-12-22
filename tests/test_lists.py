@@ -227,15 +227,16 @@ def test_list_corners_stay_rounded():
 
 
 def test_auto3_numbers_hide_when_cramped():
-    """The small Edit window has a short slider: tick lines only, no overlapping numbers."""
+    """The small Edit window has a short slider: tick lines only, no overlapping numbers.
+    (How short depends on the system's font, so the slider's own width is set here.)"""
     from trimmer.gui.widgets import CustomEncodeDialog
     d = CustomEncodeDialog(EncodeSettings(codec="h265", quality="auto3", auto3_target=90), ["software"])
-    d.resize(480, d.height())
+    marks = d.form.auto3_marks
+    marks.slider.setFixedWidth(200)
     d.show()
     pump(0.1)
-    marks = d.form.auto3_marks
     assert not marks.fits() and marks.height() == marks.TICKS_ONLY
-    d.resize(900, d.height())
+    marks.slider.setFixedWidth(500)
     pump(0.1)
     assert marks.fits() and marks.height() == marks.HEIGHT
     d.close()

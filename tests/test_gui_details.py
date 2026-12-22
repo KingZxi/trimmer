@@ -75,8 +75,9 @@ def test_another_ffmpeg_folder_doesnt_bring_the_queue_back_twice(monkeypatch):
     folder = WORK / "other ffmpeg"
     folder.mkdir(exist_ok=True)
     for tool in ("ffmpeg", "ffprobe"):
-        if not (folder / tool).exists():
-            (folder / tool).symlink_to(shutil.which(tool))
+        if not list(folder.glob(tool + "*")):
+            real = shutil.which(tool)
+            (folder / Path(real).name).symlink_to(real)         # ffmpeg.exe on Windows
 
     class Dialog:
         renamed = {}
