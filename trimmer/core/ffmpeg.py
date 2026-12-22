@@ -558,8 +558,9 @@ def copy_picture_end(path, inpoint: Optional[float], outpoint: float, start_time
 
 
 def keyframe_at_or_before(path, t: float, cancel: CancelToken = None) -> Optional[float]:
+    """The last keyframe up to t. Marks are whole milliseconds, so one up to 1.5 ms later counts as t's."""
     kfs = keyframe_times(path, around=t, cancel=cancel)
-    before = [k for k in kfs if k <= t + 0.001]
+    before = [k for k in kfs if k <= t + 0.0015]
     return before[-1] if before else None
 
 

@@ -1,6 +1,7 @@
 """Clips tab: drop clips in, preview, mark trims, choose what to save."""
 
 import hashlib
+import math
 from pathlib import Path
 
 from PySide6.QtCore import QItemSelectionModel, Qt, QTimer, Signal
@@ -640,14 +641,14 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
                          f"and options.")
 
     def split_here(self, t=None):
-        """Cut the selected clip in two at the playhead (or `t`): the kept footage
+        """Cut the selected clip in two at the picture on screen (or `t`): the kept footage
         before it becomes one clip and the rest another, each saved as its own
         file. Nothing between them is lost. The second part is selected, at the
         cut, so you can play on and split again."""
         e = self.current
         if e is None:
             return
-        t = self._now() if t is None else t
+        t = self.shown_picture()[0] if t is None else t
         end = e.info.duration
         segs = [(a, end if b is None else b) for a, b in (e.segments or [(0.0, end)])]
         i = next((k for k, (a, b) in enumerate(segs) if a + 0.1 <= t <= b - 0.1), None)
@@ -656,11 +657,11 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
                                    "to split there.")
             return
         a, b = segs[i]
-        first, second = segs[:i] + [(a, t)], [(t, b)] + segs[i + 1:]
+        first, second = segs[:i] + [(a, t - 0.001)], [(t, b)] + segs[i + 1:]     # (see shown_picture)
         parts = self._replace(e, [first, second], [e.out_name, e.out_name])
         later = parts[1]
         self.table.selectRow(self.entries.index(later))
-        self.player.setPosition(int(t * 1000))
+        self.player.setPosition(int(t * 1000 + 1e-6) + 1)      # just inside the first picture of the second part
         self.status.emit(f"Split at {format_hms_ms(t)}: two clips, saved as separate files. Nothing between them "
                          f"is lost; tick 'Frame-exact cuts' for a cut with no overlap.")
 
@@ -806,19 +807,19 @@ class ClipsTab(OwnOptions, PlayerControls, QWidget):
         if self.current:
             super().step(frames)
 
-    def _now(self):
-        return self.player.position() / 1000
-
     def mark_in(self):
+        """The part starts with the picture on screen."""
         if self.current:
-            self.timeline.set_state(pending_in=self._now())
-            self.trim_info.setText(f"In at {format_hms_ms(self._now())}. Now move to the end of the part and press O.")
+            t = self.shown_picture()[0]
+            self.timeline.set_state(pending_in=t)
+            self.trim_info.setText(f"In at {format_hms_ms(t)}. Now move to the end of the part and press O.")
 
     def mark_out(self):
+        """The part ends with the picture on screen."""
         e = self.current
         if not e:
             return
-        out = self._now()
+        out = min(self.shown_picture()[1], e.info.duration or math.inf)
         start = self.timeline.pending_in
         if start is None:
             start = max([b for _, b in e.segments if b is not None and b <= out] or [0.0])

@@ -7,8 +7,8 @@ keyboard shortcuts are also in the app, under Help (F1).
 
 Drop in one clip or hundreds, either as files or whole folders. For each clip you can:
 
-- **Preview and trim** it. Press I and O to mark in and out points, and add
-  as many parts as you like to cut out the middle. Space plays, Left/Right
+- **Preview and trim** it. Press I on the first picture you want and O on the
+  last, and add as many parts as you like to cut out the middle. Space plays, Left/Right
   step one frame, J/L jump 5 seconds, and Delete removes the selected part.
   The timeline shows thumbnails and the audio waveform, so the kill or the
   shout is easy to spot (turn off in Settings → General).

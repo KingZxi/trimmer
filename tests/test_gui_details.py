@@ -6,19 +6,21 @@ import subprocess
 import time
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QUrl
+from PySide6.QtGui import QImage
 
 from tests.gui_helpers import WORK, gameplay_clip, obs_stream, pump, window
 from trimmer.core import ffmpeg as ff
 from trimmer.core.encode import EncodeSettings
 from trimmer.core.estimate import prepare_job
 from trimmer.core.ffmpeg import Cancelled, CancelToken
-from trimmer.core.jobs import ClipJob, JobOptions
+from trimmer.core.jobs import ClipJob, JobContext, JobOptions, run_job
 from trimmer.gui import main_window
 from trimmer.gui.fallback_player import FramePlayer
 from trimmer.gui.playback import HAVE_PLAYBACK
-from trimmer.gui.player import frame_step
+from trimmer.gui.player import frame_at, frame_step
 
 SLOW = EncodeSettings(codec="h265", quality="auto2", preset="veryslow").to_dict()
 
@@ -219,3 +221,123 @@ def test_the_play_button_and_steps_with_the_real_player(short_clip):
     pump(15, lambda: c.b_play.text() == "Play")
     assert c.b_play.text() == "Play"
     w.close()
+
+
+def pictures(path) -> np.ndarray:
+    """Every picture of a video, small and grey."""
+    raw = ff.run_bytes([ff.ffmpeg_bin(), "-v", "error", "-i", str(path), "-map", "0:v:0", "-fps_mode", "passthrough",
+                        "-vf", "scale=160:90,format=gray", "-f", "rawvideo", "-"]).stdout
+    return np.frombuffer(raw, np.uint8).reshape(-1, 90, 160).astype(int)
+
+
+def which(picture, source) -> int:
+    """The number of the source picture this one was made from."""
+    return int(np.abs(source - picture).mean(axis=(1, 2)).argmin())
+
+
+MARK_CLIPS = {      # name: (source, encoding)
+    "60.mp4": ("testsrc2=s=320x180:r=60:d=3", []),
+    "60.mkv": ("testsrc2=s=320x180:r=60:d=3", []),
+    "23.976.mp4": ("testsrc2=s=320x180:r=24000/1001:d=6", []),
+    "uneven.mp4": ("testsrc2=s=320x180:r=60:d=3,select='not(eq(mod(n,7),3))'", ["-fps_mode", "vfr"]),
+}
+
+
+def test_splitting_neither_repeats_nor_loses_a_picture():
+    """Split twice, save each part by re-encoding and by smart cut: together they have every picture once."""
+    src = WORK / "marks" / "split.mp4"
+    src.parent.mkdir(exist_ok=True)
+    subprocess.run([ff.ffmpeg_bin(), "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=60:d=3", "-c:v", "libx264",
+                    "-preset", "veryfast", "-crf", "12", "-g", "30", str(src)], check=True)
+    want = pictures(src)
+    w = open_window("out_split_marks")
+    c = w.clips
+    c.add_paths([src])
+    pump(10, lambda: c.entries)
+    player = c.player
+    for ms in (1040, 2060):             # pictures 62 and 123, starting at 1033.33 and 2050 ms
+        c.table.selectRow(len(c.entries) - 1)
+        c.player = SimpleNamespace(position=lambda ms=ms: ms, playbackState=lambda: None, setPosition=lambda _: None,
+                                   stop=lambda: None)
+        c.video = SimpleNamespace(videoSink=lambda: None)
+        c.split_here()
+        c.player = player
+    encode = EncodeSettings(codec="h264", quality=12, preset="ultrafast").to_dict()
+    for kw in ({"compress": True, "encode": encode}, {}):
+        got = []
+        for e in c.entries:
+            opts = JobOptions(output_dir=str(WORK / "out_split_marks"), conflict_policy="overwrite", exact_cuts=True)
+            r = run_job(ClipJob(str(src), segments=e.segments, options=opts, **kw), JobContext())
+            got += [which(p, want) for p in pictures(r.outputs[0])]
+        assert got == list(range(180)), kw
+    w.close()
+
+
+@pytest.mark.parametrize("name", MARK_CLIPS)
+@pytest.mark.parametrize("real_player", [True, False])
+def test_marks_keep_the_pictures_shown_when_they_were_set(name, real_player):
+    """The first and last picture saved are the ones on screen at I and O, whichever way it is saved."""
+    if name == "uneven.mp4" and not real_player:
+        pytest.skip("without the player's own frame times the marks count evenly spaced frames")
+    source, how = MARK_CLIPS[name]
+    src = WORK / "marks" / name
+    src.parent.mkdir(exist_ok=True)
+    subprocess.run([ff.ffmpeg_bin(), "-v", "error", "-y", "-f", "lavfi", "-i", source, *how, "-c:v", "libx264",
+                    "-preset", "veryfast", "-crf", "12", "-g", "30", "-bf", "2", str(src)], check=True)
+    want = pictures(src)
+    w = open_window("out_marks")
+    c = w.clips
+    c.add_paths([src])
+    pump(10, lambda: c.entries)
+    c.table.selectRow(0)
+    fps = c.current.info.fps
+    frame = SimpleNamespace(startTime=lambda: -1, endTime=lambda: -1)
+    if real_player:
+        if not HAVE_PLAYBACK:
+            w.close()
+            pytest.skip("needs Qt's player")
+        from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
+        sink = QVideoSink()
+        c.player.setVideoSink(sink)
+        pump(15, lambda: c.player.mediaStatus() == QMediaPlayer.LoadedMedia)
+        c.player.pause()
+        c.video = SimpleNamespace(videoSink=lambda: sink)
+    else:
+        c.video = SimpleNamespace(videoSink=lambda: SimpleNamespace(videoFrame=lambda: frame))
+
+    def go(ms):
+        """Move there and say which picture is shown."""
+        c.player.setPosition(ms)
+        if not real_player:
+            c.player = SimpleNamespace(position=lambda: ms, playbackState=lambda: None, setPosition=lambda _: None)
+            return frame_at(ms, fps)
+        pump(5, lambda: sink.videoFrame().startTime() / 1000 - 1 <= ms <= sink.videoFrame().endTime() / 1000 + 1)
+        pump(0.1)
+        image = sink.videoFrame().toImage().scaled(160, 90).convertToFormat(QImage.Format_Grayscale8)
+        return which(np.array(image.constBits()).reshape(90, -1)[:, :160].astype(int), want)
+
+    player = c.player
+    try:
+        for a, b in ((500, 1500), (508, 1492), (1001, 1977), (0, 700)):
+            first = go(a)
+            c.mark_in()
+            last = go(b)
+            c.mark_out()
+            seg = c.current.segments[-1]
+            encode = EncodeSettings(codec="h264", quality=12, preset="ultrafast").to_dict()
+            for how, kw in (("compressed", {"compress": True, "encode": encode}), ("smart cut", {})):
+                opts = JobOptions(output_dir=str(WORK / "out_marks" / how), conflict_policy="overwrite", exact_cuts=True)
+                r = run_job(ClipJob(str(src), segments=[seg], options=opts, **kw), JobContext())
+                assert r.status == "done", r.messages
+                got = pictures(r.outputs[0])
+                start, end = which(got[0], want), which(got[-1], want)
+                if name == "uneven.mp4":
+                    # Qt can show a picture for longer than it lasts there, and skip the next one. (Some
+                    # ffmpeg versions also fill the gaps with repeats, so the number isn't checked.)
+                    assert start == first and end in (last, last + 1), (how, a, b, seg)
+                else:
+                    assert (start, end, len(got)) == (first, last, last - first + 1), (how, a, b, seg)
+            c.clear_segments()
+    finally:
+        c.player = player
+        w.close()
