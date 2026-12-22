@@ -112,8 +112,9 @@ The full guide, tab by tab, is in [docs/guide.md](docs/guide.md).
 ## Safety
 
 - Outputs are written as `name.part.mp4`, checked (duration, tracks, no
-  missing frames, and for lossless merges that every frame is present), and
-  only then renamed to their final name. The original file's date is copied over.
+  missing frames, a picture that lasts to the end, and for lossless merges that
+  every frame is present), and only then renamed to their final name. The
+  original file's date is copied over.
 - "Delete originals" only runs after the output has passed those checks. It
   moves files to the Recycle Bin by default, and permanent delete is a setting.
 - An output can never overwrite its own source. Name clashes ask you what to

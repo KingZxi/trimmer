@@ -495,6 +495,14 @@ def _seconds(text: str) -> float:
         return float("nan")                 # N/A
 
 
+def read_from(start: float, end: Optional[float] = None) -> str:
+    """ffprobe's -read_intervals for `start` to `end` (None: to the end of the file), in seconds.
+
+    There is always an end in it: given only a start, ffprobe up to 8.0 stops wherever some memory it
+    never filled in tells it to, now and then before the file's end or at once, and reports no error."""
+    return f"{max(0.0, start):.3f}%{f'{end:.3f}' if end is not None else '9999999999'}"
+
+
 def packet_rows(path, stream: str, fields: str, options=(), cancel: CancelToken = None) -> List[tuple]:
     """These fields of every packet of `stream` ("v:0"...), in the file's order. No decoding.
 
@@ -516,7 +524,7 @@ def keyframe_times(path, around: float = None, window: float = 15.0, cancel: Can
     """Video keyframe timestamps (seconds), near `around` or for the whole
     file. Only keyframes can start a stream-copied file, so lossless cuts
     have to land on one of these."""
-    near = () if around is None else ("-read_intervals", f"{max(0.0, around - window):.3f}%{around + window:.3f}")
+    near = () if around is None else ("-read_intervals", read_from(around - window, around + window))
     try:
         rows = packet_rows(path, "v:0", "pts_time,flags", near, cancel)
     except FileNotFoundError:

@@ -15,7 +15,7 @@ from ..render import AudioPlan, WrongLength, verify_output
 from ..tag import build_tag, describe_encode
 from ..util import (format_hms, format_name_time, format_size, recycle_or_delete, safe_unlink, same_file,
                     trim_range_label, unique_path)
-from .checks import Window, _note_source_gaps, _verify_frames
+from .checks import Window, _note_source_gaps, _verify_frames, check_picture_end
 from .model import JobContext, JobOptions, JobResult, MergeJob, _Skip
 
 
@@ -156,6 +156,9 @@ def _save(ctx, final: Path, write: Callable[[Path], Optional[ff.RunResult]], *, 
         problem = verify_output(part, expected, expect_video, n_audio)
         if not problem and check is not None:
             problem = check(part)
+        kept = frames or gaps
+        if not problem and kept is not None:
+            problem = check_picture_end(part, kept[1], kept[0], ctx.cancel)
         if problem:
             _reject(ctx, part, final, problem, rejected or f"{what} failed verification")
         if frames is not None:

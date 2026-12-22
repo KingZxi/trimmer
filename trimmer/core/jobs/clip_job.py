@@ -16,7 +16,7 @@ from ..render import (EPS, AudioPlan, Span, mark_picture_ends, output_ext, rende
 from ..smartcut import SmartCutError, smart_render
 from ..tag import build_tag, describe_encode
 from ..util import VIDEO_EXTENSIONS, format_hms, format_hms_ms, safe_unlink, sanitize_filename
-from .checks import _note_source_gaps, _span_windows, check_copy_trim
+from .checks import _note_source_gaps, _span_windows, check_copy_trim, check_picture_end
 from .model import EXACT_SETTINGS, NOT_COMPRESSED, VIDEO_ONLY, ClipJob, JobContext, JobOptions, JobResult, _Skip
 from .output import (_check_space, _claim, _delete_sources, _discard, _finish, _keep_note, _keep_smaller, _out_dir, _part,
                      _qlabel, _save, _SizeRule, _trim_tag)
@@ -180,12 +180,14 @@ def _write_smart(job: ClipJob, ctx, info, spans: List[Span], final: Path,
                     f"{r.stderr_tail[-400:]}")
             return None
         ctx.stage("Verifying")
-        problem = verify_output(part, sum(s.length for s in spans), True, audio.n_out(len(info.audio)))
+        problem = verify_output(part, sum(s.length for s in spans), True, audio.n_out(len(info.audio))) \
+            or check_picture_end(part, _span_windows(spans), info.fps, ctx.cancel)
         if problem:
             safe_unlink(part)
             ctx.log(f"Smart cut output failed verification ({problem}); re-encoding the trim instead.")
             return None
         _note_source_gaps(ctx, _span_windows(spans), info.fps)
+        ctx.cancel.check()
         _finish(part, final, src)
     except SmartCutError as e:
         safe_unlink(part)

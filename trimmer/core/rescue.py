@@ -127,7 +127,7 @@ def readable_stretches(src: Path, info: ff.MediaInfo, cancel: CancelToken = None
                 good, good_at = mid, min(good_at, at)
             else:
                 bad = mid
-        nxt = scan(f"{good_at:.3f}%", good_at)
+        nxt = scan(ff.read_from(good_at), good_at)
         if nxt is None or nxt[1] <= stop:
             break
         stretches.append((max(nxt[0], good_at), nxt[1]))

@@ -11,9 +11,10 @@ from tests.fixtures import ctx, fresh, opts
 from trimmer.core import encode as en
 from trimmer.core import ffmpeg as ff
 from trimmer.core import packets as pk
-from trimmer.core import peek
+from trimmer.core import peek, rescue, smartcut
 from trimmer.core.encode import EncodeSettings, kept_ranges, sample_windows
-from trimmer.core.jobs import ClipJob, MergeJob, check_copy_trim, run_job
+from trimmer.core.jobs import ClipJob, MergeJob, check_copy_trim, clip_job, run_job
+from trimmer.core.render import Span
 from trimmer.core.settings import AppSettings
 from trimmer.core.util import sanitize_filename, write_safely
 
@@ -390,6 +391,83 @@ def test_the_trim_check_still_catches_a_wrong_start(work):
     assert check_copy_trim(src, Path(r.outputs[0]), 6.0 + st, 12.0 + st) is None
     assert "after the requested start" in check_copy_trim(src, Path(r.outputs[0]), 2.0 + st, 12.0 + st)
     assert "before the requested end" in check_copy_trim(src, Path(r.outputs[0]), 6.0 + st, 18.0 + st)
+
+
+# ------------------------------------------- pictures missing at the end
+
+def uneven_clip(work, picture, sound):
+    """A clip whose picture and sound stop at different times (seconds)."""
+    name = f"picture {picture} sound {sound}.mp4"
+    made = fx._made(name, ["-f", "lavfi", "-i", f"testsrc2=s=320x180:r=30:d={picture}",
+                           "-f", "lavfi", "-i", f"sine=f=440:r=48000:d={sound}"],
+                    ["-c:v", "libx264", "-preset", "ultrafast", "-g", "30", "-c:a", "aac", "-b:a", "96k"])
+    return fx._copied(made, work / "uneven" / name)
+
+
+def test_reading_to_the_end_gets_every_frame(work, monkeypatch):
+    """ffprobe up to 8.0 stops at a random point when it is given a start and no end. glibc can fill the
+    memory it reads that from, which makes it happen every time (on Windows it happened by itself)."""
+    monkeypatch.setenv("MALLOC_PERTURB_", "85")
+    src = uneven_clip(work, 10, 10)
+    assert not ff.read_from(4.0).endswith("%")
+    rows = ff.packet_rows(src, "v:0", "pts_time", ("-read_intervals", ff.read_from(4.0)))
+    assert len(rows) == 180
+    plan = smartcut.plan_span(Span(src, ff.probe(src), 4.5, None))
+    assert sum(p.frames for p in plan) == 165
+    bad = fx.unreadable_middle_clip(work / "rescue_src")
+    assert len(rescue.readable_stretches(bad, ff.probe(bad, use_cache=False))) == 2
+
+
+def test_a_smart_cut_never_trusts_a_short_list_of_frames(work, monkeypatch):
+    """The finished file was compared with the same list, so the picture stopped early while the sound
+    went on, and it said Done."""
+    src = uneven_clip(work, 10, 10)
+    out = fresh(work, "out_short_list")
+    real = ff.packet_rows
+
+    def cut_off(path, stream, fields, options=(), cancel=None):
+        rows = real(path, stream, fields, options, cancel)
+        return rows[:len(rows) // 2] if "-read_intervals" in options else rows
+    monkeypatch.setattr(ff, "packet_rows", cut_off)
+    c, logs = ctx()
+    r = run_job(ClipJob(str(src), segments=[(4.5, None)], options=opts(out, exact_cuts=True)), c)
+    assert r.status == "done", (r.messages, logs)
+    assert any("of the 165 frames to keep were found" in line for line in logs), logs
+    assert len(pk.read_pts(Path(r.outputs[0]))) == 165
+
+
+@pytest.mark.parametrize("kind", ["copy", "smart cut", "encode"])
+def test_an_output_whose_picture_stops_early_is_never_saved(work, monkeypatch, kind):
+    src = uneven_clip(work, 10, 10)
+    short = uneven_clip(work, 4, 6)
+    out = fresh(work, "out_picture_stops")
+
+    def write_short(*a, **k):
+        part = a[1]
+        ff.run_checked(["-i", str(short), "-c", "copy", "-y", str(part)])
+        return ff.RunResult("ok")
+    monkeypatch.setattr(clip_job, "render", write_short)
+    monkeypatch.setattr(clip_job, "smart_render", write_short)
+    c, logs = ctx()
+    r = run_job(ClipJob(str(src), segments=[(4.0, None)], compress=kind == "encode",
+                        encode=EncodeSettings(codec="h264", quality=30, preset="ultrafast").to_dict(),
+                        options=opts(out, exact_cuts=kind == "smart cut", delete_originals=True)), c)
+    assert r.status == "failed" and src.exists() and not r.deleted, (r.messages, logs)
+    assert not list(out.glob("*")), logs
+    if kind != "copy":          # a copy is compared with the original's packets first
+        assert "the picture stops 2.0s before the end" in " ".join(r.messages + logs), (r.messages, logs)
+
+
+@pytest.mark.parametrize("kind", ["copy", "smart cut", "encode"])
+def test_a_clip_whose_own_picture_stops_early_still_saves(work, kind):
+    src = uneven_clip(work, 6, 10)
+    for segments in ([(2.5, None)], [(1.0, 3.0), (4.5, 9.0)]):
+        out = fresh(work, "out_own_picture")
+        c, logs = ctx()
+        r = run_job(ClipJob(str(src), segments=segments, compress=kind == "encode",
+                            encode=EncodeSettings(codec="h264", quality=30, preset="ultrafast").to_dict(),
+                            options=opts(out, exact_cuts=kind == "smart cut")), c)
+        assert r.status == "done", (segments, r.messages, logs)
 
 
 # ------------------------------------------------- a kept part that starts in a hole of its picture

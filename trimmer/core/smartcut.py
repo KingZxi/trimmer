@@ -28,6 +28,7 @@ from typing import Callable, List, Optional
 
 from . import ffmpeg as ff
 from .ffmpeg import CancelToken, FFmpegError, Progress, RunResult
+from .packets import read_pts
 from .render import (AudioPlan, Span, _container_args, _maps, _track_meta_args, audio_mix_graph, copy_audio_maps,
                      cut_audio_copy, exact_audio)
 from .util import safe_unlink
@@ -130,8 +131,8 @@ def head_codec_args(props: VideoProps) -> List[str]:
 def _packets(path: Path, a: float, b: Optional[float], cancel: CancelToken = None) -> List[tuple]:
     """(presentation time, is keyframe) for video packets in roughly [a, b],
     sorted by time."""
-    end = f"{b + 3:.3f}" if b is not None else ""
-    rows = ff.packet_rows(path, "v:0", "pts_time,flags", ("-read_intervals", f"{max(0.0, a - 3):.3f}%{end}"), cancel)
+    part = ff.read_from(a - 3, None if b is None else b + 3)
+    rows = ff.packet_rows(path, "v:0", "pts_time,flags", ("-read_intervals", part), cancel)
     return sorted((t, "K" in flags) for t, flags in rows if t == t)
 
 
@@ -179,6 +180,16 @@ def plan_span(span: Span, cancel: CancelToken = None) -> List[Piece]:
     if b != float("inf") and count(b, float("inf")):
         pieces.append(piece("encode", b, float("inf")))
     return pieces
+
+
+def _frames_missed(span: Span, plan: List[Piece], cancel: CancelToken = None) -> Optional[str]:
+    """A problem if the plan has fewer frames than the source has in this part, else None. The plan's
+    count is what the output is checked against, so a frame it missed would go unnoticed there. This
+    counts them again from the times of the whole file (which the check for gaps needs anyway)."""
+    first, stop = span.start + span.info.start_time - EPS, span.stop + span.info.start_time - EPS
+    planned = sum(p.frames for p in plan)
+    there = sum(1 for t in read_pts(span.path, cancel) if first <= t and (span.end is None or t < stop))
+    return f"only {planned} of the {there} frames to keep were found" if there > planned else None
 
 
 def _framemd5(args: List[str], cancel: CancelToken) -> List[str]:
@@ -352,6 +363,7 @@ def smart_render(spans: List[Span], out_path: Path, audio: AudioPlan, *, mixed_l
 
     got = count_frames(out_path, cancel)
     problem = (None if got == n_frames else f"the output has {got} frames, {n_frames} were expected") \
+        or next(filter(None, (_frames_missed(s, pl, cancel) for s, pl in zip(spans, plans))), None) \
         or verify_seams(out_path, src, seams, cancel, info.start_time)
     if problem:
         safe_unlink(out_path)

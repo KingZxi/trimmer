@@ -36,8 +36,9 @@ def check_copy_trim(source: Path, out: Path, want_start: float, want_end: float,
     frame = 1.0 / 60
     if first_pts > max(want_start, min(src.pts)) + 0.002:
         return f"output starts {first_pts - want_start:.2f}s after the requested start"
-    if want_end is not None and last + 2 * frame < min(want_end, max(src.pts)) - 0.05:
-        return f"output ends {want_end - last:.2f}s before the requested end"
+    end = max(src.pts) if want_end is None else min(want_end, max(src.pts))
+    if last + 2 * frame < end - 0.05:
+        return f"output ends {end - last:.2f}s before the requested end"
     return None
 
 
@@ -139,6 +140,29 @@ def _decoded_match(sources: List[Window], at: float, length: float, fps: float, 
             return None
         offset += span
     return None
+
+
+def check_picture_end(out: Path, sources: List[Window], fps: float, cancel: CancelToken = None) -> Optional[str]:
+    """The picture must last as long as the parts kept (given as windows). A file is as long as its longest
+    track, so when pictures are missing at the end and the sound isn't, its length still looks right. A
+    source whose own picture stops early, or can't be decoded there, is no fault of the output."""
+    total = sum(max(0.0, b - a) for _, _, a, b in sources)
+    start = ff.probe(out, use_cache=False).start_time
+    allowed = 0.5 + (2.0 / fps if fps else 0.1)
+    near_end = ff.packet_rows(out, "v:0", "pts_time", ("-read_intervals", ff.read_from(start + total - 5)), cancel)
+    if any(t - start >= total - allowed for t, in near_end):
+        return None                                 # (quick, however long the file is)
+    short = total - max((t - start for t in pk.read_pts(out, cancel)), default=0.0)
+    if short <= allowed:
+        return None
+    path, info, a, b = sources[-1]
+    last = max((t - info.start_time for t in pk.read_pts(path, cancel) if t - info.start_time < b), default=a)
+    if short <= b - max(a, last) + allowed:
+        return None
+    lost = decoded_gaps(Path(path), info, max(a, b - short - 1.0), b, fps, cancel)
+    if any(t + g >= b - 0.01 and short <= g + allowed for t, g in lost):
+        return None
+    return f"the picture stops {short:.1f}s before the end"
 
 
 def source_gaps(windows: List[Window], fps: float, cancel: CancelToken = None) -> List[SourceGap]:

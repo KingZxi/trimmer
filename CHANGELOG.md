@@ -15,6 +15,11 @@
 - A merge that had to leave something out now says so in the Queue and keeps the originals, even with
   Delete originals on. That's a replay that couldn't be read, or an audio track that isn't in every
   replay. Before, it said Done and could then delete them.
+- A frame-exact cut that runs to the end of a video could now and then be saved with the end of its
+  picture missing while the sound went on, and still say Done. ffprobe sometimes stops reading a file
+  early without saying so. Trimmer now asks in a way that always gets every frame, and nothing counts
+  as done, or lets an original be deleted, until its picture is checked to last to the end. Rescuing a
+  damaged recording could miss footage for the same reason.
 - A part that starts where the recording has no picture for a moment (the game froze, or the picture
   starts after the sound) no longer has its picture ahead of its sound when it's compressed or merged.
   When it was the only part, saving it failed.
