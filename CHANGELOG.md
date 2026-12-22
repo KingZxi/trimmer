@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.3 (unreleased)
+## 1.4.3 (2026-12-22)
 
 - A part now starts and ends on exactly the pictures you saw when you pressed I and O, however it's saved.
   Before, a compressed clip started one frame late, and a smart cut left out the last one. Splitting a clip
