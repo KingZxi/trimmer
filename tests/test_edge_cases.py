@@ -13,7 +13,7 @@ from trimmer.core import ffmpeg as ff
 from trimmer.core import packets as pk
 from trimmer.core import peek, rescue, smartcut
 from trimmer.core.encode import EncodeSettings, kept_ranges, sample_windows
-from trimmer.core.jobs import ClipJob, MergeJob, check_copy_trim, clip_job, run_job
+from trimmer.core.jobs import ClipJob, MergeJob, check_copy_trim, clip_job, merge_fallback, run_job
 from trimmer.core.render import Span
 from trimmer.core.settings import AppSettings
 from trimmer.core.util import sanitize_filename, write_safely
@@ -493,3 +493,33 @@ def test_a_part_starting_in_a_hole_keeps_its_picture_in_time(work, segments, vol
     assert abs(shown[0] - 1.5) < 0.1, shown[:3]             # as in the source: 10.5 s, 1.5 s into the part
     assert abs(shown[-1] - 5.0) < 0.1, shown[-3:]
     assert len(shown) == pytest.approx(3.5 * 30, abs=2)
+
+
+def test_replays_saved_separately_are_checked_for_missing_frames(work, monkeypatch):
+    """Re-encoded replays that are kept as separate files were only checked for their length when their
+    frames couldn't be matched, so one with frames missing in the middle was saved as fine."""
+    clips = fx.gap_replays(work / "separate_replays")
+    real = merge_fallback.render
+
+    def run(name):
+        out = fresh(work, name)
+        c, logs = ctx()
+        r = run_job(MergeJob([str(p) for p in clips], compress=True,
+                             encode=EncodeSettings(codec="h264", quality=30, preset="ultrafast").to_dict(),
+                             options=opts(out, merge_mode="trim", use_packet_matching=False)), c)
+        return r, logs, [p.name for p in out.rglob("*.mkv")]
+    r, logs, files = run("out_separate")
+    assert r.status == "done" and len(files) == 2, (r.messages, logs)
+    assert any("with no frames at" in w for w in r.warnings), r.warnings        # the source's own gap: only reported
+
+    def drop_frames(spans, part, **k):
+        whole = part.with_name("whole" + part.suffix)
+        result = real(spans, whole, **k)
+        ff.run_checked(["-i", str(whole), "-vf", "select='not(between(t,1,2.5))'", "-fps_mode", "passthrough",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "copy", "-y", str(part)])
+        whole.unlink()
+        return result
+    monkeypatch.setattr(merge_fallback, "render", drop_frames)
+    r, logs, files = run("out_separate_holed")
+    assert r.status == "failed" and not files, (r.messages, logs, files)
+    assert "gap in its frames at 0:0" in r.messages[0], r.messages

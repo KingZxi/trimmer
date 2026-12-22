@@ -150,8 +150,10 @@ def _fallback_clip(job, ctx, c: mg.ReplayClip, cut: float, enc, audio: AudioPlan
         def write(part):
             return render([sp], part, encode=e_, quality=q_, audio=audio, on_progress=ctx.reporter(stage),
                           cancel=ctx.cancel, log=ctx.log, tag=tag, size_limit=limit)
+        windows = (c.info.fps, _span_windows([sp]))
         return _save(ctx, final, write, expected=sp.length, n_audio=None, date_source=c.path,
-                     gaps=(c.info.fps, _span_windows([sp])), what=c.path.name), sp
+                     frames=windows if e_ is not None else None, gaps=None if e_ is not None else windows,
+                     what=c.path.name), sp
 
     copy_span = None
 

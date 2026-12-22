@@ -23,6 +23,8 @@
 - A part that starts where the recording has no picture for a moment (the game froze, or the picture
   starts after the sound) no longer has its picture ahead of its sound when it's compressed or merged.
   When it was the only part, saving it failed.
+- Replays kept as separate clips are now checked for missing frames whenever they're re-encoded. When
+  their frames couldn't be matched, only their length was.
 - A session with only one replay now says why nothing was saved when its name was already taken.
 - A lossless trim that starts on a black or still screen no longer fails with "output starts late" when
   the same picture was already in the recording earlier.
