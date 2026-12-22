@@ -3,21 +3,23 @@ the Delete keys, and the preview's play button and frame steps."""
 
 import shutil
 import subprocess
+import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QUrl
+from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QImage
 
-from tests.gui_helpers import WORK, gameplay_clip, obs_stream, pump, window
+from tests.gui_helpers import ROOT, WORK, gameplay_clip, obs_stream, pump, window
 from trimmer.core import ffmpeg as ff
 from trimmer.core.encode import EncodeSettings
 from trimmer.core.estimate import prepare_job
 from trimmer.core.ffmpeg import Cancelled, CancelToken
 from trimmer.core.jobs import ClipJob, JobContext, JobOptions, run_job
-from trimmer.gui import main_window
+from trimmer.gui import main_window, one_window
 from trimmer.gui.fallback_player import FramePlayer
 from trimmer.gui.playback import HAVE_PLAYBACK
 from trimmer.gui.player import frame_at, frame_step
@@ -341,6 +343,60 @@ def test_marks_keep_the_pictures_shown_when_they_were_set(name, real_player):
     finally:
         c.player = player
         w.close()
+
+
+def start_trimmer(*args):
+    """Start Trimmer itself, with the tests' data folder."""
+    return subprocess.Popen([sys.executable, str(ROOT / "trimmer.py"), *map(str, args)], cwd=WORK)
+
+
+@pytest.fixture
+def open_trimmer():
+    """The main window, holding the lock as trimmer.py does."""
+    w = open_window("out_one_window")
+    one = one_window.OneWindow(w)
+    assert one.start() == one_window.FIRST
+    one.listen(w.come_forward)
+    yield w, one
+    one.timer.stop()
+    one.lock.unlock()
+    w.close()
+
+
+def test_starting_trimmer_again_shows_the_open_window(open_trimmer):
+    w, one = open_trimmer
+    gameplay_clip()
+    w.showMinimized()
+    second = start_trimmer(Path("src") / "Gameplay clip.mp4")       # a path from the folder it was started in
+    pump(20, lambda: second.poll() is not None)
+    assert second.poll() == 0, "the second one closes by itself"
+    pump(10, lambda: w.clips.entries)
+    assert [e.path for e in w.clips.entries] == [gameplay_clip()]
+    assert not w.isMinimized() and not list(one.folder.glob("open *"))
+
+
+def test_a_stuck_or_closing_window_doesnt_keep_trimmer_from_opening(open_trimmer):
+    w, one = open_trimmer
+    other = one_window.OneWindow()
+    one.timer.stop()                                                # stuck: it never looks
+    assert other.start(wait=0.5) == one_window.NO_ANSWER
+    assert not list(one.folder.glob("open *"))
+    QTimer.singleShot(0, one.lock.unlock)
+    pump(0.1)
+    assert other.start(wait=0.5) == one_window.FIRST                # it closed
+    other.lock.unlock()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows keeps a lock file from being deleted")
+def test_a_lock_left_by_a_power_cut_is_taken_over():
+    one = one_window.OneWindow()
+    first = one_window.OneWindow()
+    assert first.start() == one_window.FIRST
+    left = one.lock_file.read_bytes()               # names a program that runs: this one
+    first.lock.unlock()
+    one.lock_file.write_bytes(left)
+    assert one.start(wait=0.5) == one_window.FIRST
+    one.lock.unlock()
 
 
 def test_the_pc_stays_awake_only_while_the_queue_works(monkeypatch):

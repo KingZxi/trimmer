@@ -214,6 +214,14 @@ class MainWindow(QMainWindow):
         else:
             self.merge.add_paths(find_video_files(paths, recursive=True))
 
+    def come_forward(self, paths):
+        """Trimmer was started again while this window is open: show this one, with the files given."""
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        self._route(paths)
+
     def send_to_clips(self, paths):
         """Add files to the Clips tab and show it (used by Replay merge's right-click menu)."""
         self.tabs.setCurrentWidget(self.clips)

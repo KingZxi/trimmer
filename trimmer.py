@@ -49,6 +49,15 @@ def _splash():
     return splash
 
 
+def _open_anyway() -> bool:
+    from PySide6.QtWidgets import QMessageBox
+    return QMessageBox.question(
+        None, "Trimmer is already open",
+        "Trimmer is already open but isn't answering. It may be busy for a moment, or stuck.\n\n"
+        "Open a second window anyway? The two would overwrite each other's saved queue and open clips.",
+        QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--check-playback":
         # Build self test (see .github/workflows/release.yml): can Qt's video player load here?
@@ -76,6 +85,11 @@ def main():
         except (AttributeError, OSError):
             pass
     app = QApplication(sys.argv)
+    from trimmer.gui import one_window
+    others = one_window.OneWindow(app)
+    found = others.start(sys.argv[1:])
+    if found == one_window.SHOWN or (found == one_window.NO_ANSWER and not _open_anyway()):
+        return
     from trimmer.core import ffmpeg as ff
     app.aboutToQuit.connect(ff.shutdown)    # no ffmpeg may keep running once Trimmer quits
     from trimmer import __version__
@@ -107,6 +121,7 @@ def main():
 
     sys.excepthook = excepthook
     win = MainWindow(settings)
+    others.listen(win.come_forward)
     win.show()
     if splash is not None:
         splash.finish(win)

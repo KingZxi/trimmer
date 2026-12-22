@@ -7,6 +7,8 @@
   at the playhead no longer repeats a frame when the parts are re-encoded.
 - Windows no longer puts the PC to sleep in the middle of the queue. The screen can still turn off, and a
   paused or finished queue lets it sleep as usual.
+- Starting Trimmer while it's already open now shows the open window, with any files you started it with.
+  A second window used to take over the first one's saved queue and open clips.
 - A saved settings, queue or open clips file with a damaged byte in it no longer stops Trimmer from
   opening. It uses the previous copy, or starts fresh. A setting Trimmer doesn't know, such as a
   file type typed into the file by hand, goes back to its default instead of failing every job.
