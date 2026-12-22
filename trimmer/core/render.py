@@ -444,6 +444,12 @@ def _maps(labels: List[str]) -> List[str]:
     return out
 
 
+# How late the picture of a part may start, in seconds, and still be moved to the part's start. Seeking
+# lands up to a frame before the first picture; a later one means the part starts in a hole in its
+# source's picture (or before the picture starts at all), and it has to stay at its own time.
+LATE_PICTURE = 0.1
+
+
 def _seek_inputs(spans: List[Span], decimals: int = 3) -> List[str]:
     """Each span as an input, seeked with -ss/-t (fast, and frame-accurate when re-encoding)."""
     args = []
@@ -467,7 +473,11 @@ def _join_graph(spans: List[Span], selected: List[int], video: bool) -> List[str
     fmt = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo"
     for i, s in enumerate(spans):
         if video:
-            chain = "setpts=PTS-STARTPTS"
+            # (A picture moved to the start of its part ran ahead of the sound, and on past the
+            # part's end: -t counts from the first picture too.)
+            chain = f"setpts='PTS-if(lt(STARTT,{LATE_PICTURE}),STARTPTS,0)'"
+            if s.cuts_end:
+                chain += f",trim=end={s.length:.3f}"
             if sizes_differ:
                 chain += (f",scale={w}:{h}:force_original_aspect_ratio=decrease,"
                           f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")
@@ -502,6 +512,8 @@ def _encode_inputs_and_filters(spans: List[Span], encode: EncodeSettings, audio:
     if len(spans) == 1 and not audio.needs_filter and not normalize_audio:
         maps = (["-map", "0:v:0"] if video else []) + sum((["-map", f"0:a:{t}"] for t in selected), [])
         maps += _drop_preroll(spans[0])
+        if video and spans[0].cuts_end:         # (as in _join_graph: -t counts from the first picture)
+            vf = [f"select='if(lt(start_t,{LATE_PICTURE}),1,lt(t,{spans[0].length:.3f}))'"] + vf
         return args, {"maps": maps, "vf": vf, "out_tracks": selected, "audio_filtered": False,
                       "src_codecs": [first.audio[t].codec for t in selected]}
 

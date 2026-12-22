@@ -390,3 +390,28 @@ def test_the_trim_check_still_catches_a_wrong_start(work):
     assert check_copy_trim(src, Path(r.outputs[0]), 6.0 + st, 12.0 + st) is None
     assert "after the requested start" in check_copy_trim(src, Path(r.outputs[0]), 2.0 + st, 12.0 + st)
     assert "before the requested end" in check_copy_trim(src, Path(r.outputs[0]), 6.0 + st, 18.0 + st)
+
+
+# ------------------------------------------------- a kept part that starts in a hole of its picture
+
+@pytest.mark.parametrize("volume", [1.0, 0.5], ids=["sound as it is", "sound changed"])
+@pytest.mark.parametrize("segments", [[(9.0, 14.0)], [(1.0, 3.0), (9.0, 14.0)]], ids=["one part", "joined"])
+def test_a_part_starting_in_a_hole_keeps_its_picture_in_time(work, segments, volume):
+    """The picture stops from 8 to 10.5 s while the sound runs on. Compressed from 9 s, the picture was
+    moved to the part's start: 1.5 s ahead of the sound, and 1.5 s on past the end of the part (which
+    failed the whole save when it was the only one)."""
+    src = fx.gap_clip(work / "gap_start")
+    out = fresh(work, "out_gap_start")
+    c, logs = ctx()
+    r = run_job(ClipJob(str(src), segments=segments, compress=True, volumes={"0": volume},
+                        encode=EncodeSettings(codec="h264", quality=30, preset="ultrafast").to_dict(),
+                        options=opts(out)), c)
+    assert r.status == "done", (r.messages, logs)
+    made = Path(r.outputs[0])
+    start = ff.probe(made, use_cache=False).start_time
+    before = sum(b - a for a, b in segments[:-1])
+    pts = [t - start - before for t in pk.read_pts(made)]
+    shown = [t for t in pts if t > 0.02]
+    assert abs(shown[0] - 1.5) < 0.1, shown[:3]             # as in the source: 10.5 s, 1.5 s into the part
+    assert abs(shown[-1] - 5.0) < 0.1, shown[-3:]
+    assert len(shown) == pytest.approx(3.5 * 30, abs=2)

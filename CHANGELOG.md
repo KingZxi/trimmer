@@ -15,6 +15,9 @@
 - A merge that had to leave something out now says so in the Queue and keeps the originals, even with
   Delete originals on. That's a replay that couldn't be read, or an audio track that isn't in every
   replay. Before, it said Done and could then delete them.
+- A part that starts where the recording has no picture for a moment (the game froze, or the picture
+  starts after the sound) no longer has its picture ahead of its sound when it's compressed or merged.
+  When it was the only part, saving it failed.
 - A session with only one replay now says why nothing was saved when its name was already taken.
 - A lossless trim that starts on a black or still screen no longer fails with "output starts late" when
   the same picture was already in the recording earlier.

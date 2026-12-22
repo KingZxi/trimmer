@@ -1052,10 +1052,13 @@ def test_merge_of_replays_with_a_source_gap(work, compress, packets):
     enc = EncodeSettings(codec="h264", quality=28, preset="ultrafast").to_dict()
     c, logs = ctx()
     r = run_job(MergeJob([str(p) for p in clips], compress=compress, encode=enc,
-                         options=opts(out, generate_clip_log=True, use_packet_matching=packets)), c)
+                         options=opts(out, generate_clip_log=True, use_packet_matching=packets,
+                                      audio_align=packets)), c)    # (one steady tone could match anywhere)
     assert r.status == "done", logs
     assert any("Exact overlap found" in l for l in logs) == packets, logs
-    assert len(r.warnings) == 1, r.warnings
+    # (Going by the clock, the fallback starts the second replay inside the gap, so what is left of it
+    # there is a second one in the merge.)
+    assert len(r.warnings) == (1 if packets else 2), r.warnings
     at = float(re.search(r"2\.5\ds with no frames at 0:(\d+\.\d+)", r.warnings[0]).group(1))
     assert abs(at - 8.0) < 0.1, r.warnings
     info = next(out.glob("*info.txt")).read_text(encoding="utf-8")
